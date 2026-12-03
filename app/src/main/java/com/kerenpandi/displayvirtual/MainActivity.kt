@@ -18,7 +18,7 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
-import dev.rikka.shizuku.Shizuku
+import rikka.shizuku.Shizuku
 
 data class AppInfo(val label: String, val packageName: String, val icon: Drawable?)
 
