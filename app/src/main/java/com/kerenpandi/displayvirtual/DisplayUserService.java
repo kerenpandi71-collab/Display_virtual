@@ -23,6 +23,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
     private final String identityStatus;
     private int displayId = -1;
     private String previousOverlaySpec;
+    private boolean previousOverlayCaptured;
     private SurfaceControl mirrorLayer;
     private String status = "Mirror service ready";
     private int width, height, density;
@@ -59,15 +60,18 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 return displayId;
             }
 
-            if (previousOverlaySpec == null) {
+            if (!previousOverlayCaptured) {
                 previousOverlaySpec = Settings.Global.getString(
                         context.getContentResolver(), "overlay_display_devices");
+                previousOverlayCaptured = true;
             }
             String spec = width + "x" + height + "/" + densityDpi;
+            String requestedSpec = previousOverlaySpec == null || previousOverlaySpec.trim().isEmpty()
+                    ? spec : previousOverlaySpec + ";" + spec;
             boolean written = Settings.Global.putString(
-                    context.getContentResolver(), "overlay_display_devices", spec);
+                    context.getContentResolver(), "overlay_display_devices", requestedSpec);
             if (!written) {
-                runShell("settings put global overlay_display_devices " + spec);
+                runShell("settings put global overlay_display_devices '" + requestedSpec + "'");
             }
             status = "Requested Android overlay display " + spec + "; waiting for DisplayManager";
 
@@ -202,13 +206,8 @@ public final class DisplayUserService extends IDisplayService.Stub {
     public synchronized void releaseDisplay() {
         releaseMirror();
         try {
-            if (previousOverlaySpec != null) {
-                Settings.Global.putString(context.getContentResolver(),
-                        "overlay_display_devices", previousOverlaySpec);
-            } else {
-                Settings.Global.putString(context.getContentResolver(),
-                        "overlay_display_devices", "");
-            }
+            Settings.Global.putString(context.getContentResolver(),
+                    "overlay_display_devices", previousOverlaySpec);
         } catch (Throwable e) {
             status = "Mirror detached; overlay setting restore failed: " + e;
             return;
@@ -216,6 +215,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
         displayId = -1;
         width = height = density = 0;
         previousOverlaySpec = null;
+        previousOverlayCaptured = false;
         status = "Mirror and overlay display stopped";
     }
 
