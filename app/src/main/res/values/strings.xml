@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_service_description">Monitors display and window changes for Display Virtual diagnostics.</string>
+</resources>
