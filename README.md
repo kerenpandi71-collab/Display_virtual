@@ -11,6 +11,7 @@ Alternatif ringan Samsung DeX untuk HP Android budget — dirancang & diuji untu
 - **Panduan ADB** di dalam aplikasi untuk membuka freeform + desktop mode yang disembunyikan MIUI.
 - **Touchpad + kursor virtual**: panel overlay melayang — geser 1 jari untuk memindahkan kursor, tap untuk klik, geser 2 jari untuk scroll (klik/scroll dieksekusi lewat AccessibilityService `dispatchGesture`).
 - **Keyboard virtual**: IME bawaan app (QWERTY + simbol + shift) yang bisa dipakai di aplikasi mana pun.
+- **Monitor di layar HP (eksperimental)**: virtual display yang dirender ke SurfaceView sebagai "monitor kedua" di layar HP sendiri. Membuka aplikasi ke monitor dan input tap/swipe dilakukan via Shizuku (`am start-activity --display`, `input --display`) karena aturan keamanan Android 10+ melarang app biasa meluncurkan aplikasi lain ke virtual display miliknya ([Activity launch policy](https://source.android.com/docs/core/display/multi_display/activity-launch)).
 - **`scripts/start-dex.sh`**: menjadikan layar PC sebagai "monitor" via scrcpy 3+ (`--new-display`) — HP jadi "CPU"-nya.
 
 ## Batasan hardware (penting)

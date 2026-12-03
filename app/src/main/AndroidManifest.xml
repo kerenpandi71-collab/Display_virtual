@@ -42,6 +42,16 @@
             android:name=".GuideActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".MonitorActivity"
+            android:exported="false"
+            android:launchMode="singleTask" />
+
+        <activity
+            android:name=".MonitorHomeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true" />
+
         <service
             android:name=".TouchpadOverlayService"
             android:exported="false" />

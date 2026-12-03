@@ -59,6 +59,9 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btn_enable).setOnClickListener { enableFreeformViaShizuku() }
         findViewById<Button>(R.id.btn_touchpad).setOnClickListener { toggleTouchpad() }
+        findViewById<Button>(R.id.btn_monitor).setOnClickListener {
+            startActivity(Intent(this, MonitorActivity::class.java))
+        }
         findViewById<Button>(R.id.btn_keyboard).setOnClickListener {
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
                 .showInputMethodPicker()
