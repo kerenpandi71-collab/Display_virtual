@@ -77,7 +77,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
 
             int before = -1;
             for (Display d : displayManager.getDisplays()) {
-                if (d.getDisplayId() != Display.DEFAULT_DISPLAY && d.getType() == Display.TYPE_OVERLAY) {
+                if (d.getDisplayId() != Display.DEFAULT_DISPLAY) {
                     before = Math.max(before, d.getDisplayId());
                 }
             }
@@ -86,7 +86,6 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 Thread.sleep(150);
                 for (Display d : displayManager.getDisplays()) {
                     if (d.getDisplayId() != Display.DEFAULT_DISPLAY
-                            && d.getType() == Display.TYPE_OVERLAY
                             && (before < 0 || d.getDisplayId() > before)) {
                         found = d;
                         break;
@@ -117,7 +116,11 @@ public final class DisplayUserService extends IDisplayService.Stub {
         Throwable firstFailure = null;
 
         try {
-            layer = new SurfaceControl();
+            Class<?> builderClass = Class.forName("android.view.SurfaceControl$Builder");
+            Object builder = builderClass.getDeclaredConstructor().newInstance();
+            Method setName = builderClass.getMethod("setName", String.class);
+            setName.invoke(builder, "DisplayVirtual-Mirror-" + displayId);
+            layer = (SurfaceControl) builderClass.getMethod("build").invoke(builder);
             IBinder raw = SystemServiceHelper.getSystemService("window");
             IBinder wrapped = new ShizukuBinderWrapper(raw);
             Class<?> stub = Class.forName("android.view.IWindowManager$Stub");
@@ -149,21 +152,21 @@ public final class DisplayUserService extends IDisplayService.Stub {
 
         try {
             SurfaceControl.Transaction transaction = new SurfaceControl.Transaction();
-            transaction.reparent(layer, host);
-            transaction.setLayer(layer, 1);
+            invokeTransaction(transaction, "reparent", new Class<?>[]{SurfaceControl.class, SurfaceControl.class}, layer, host);
+            invokeTransaction(transaction, "setLayer", new Class<?>[]{SurfaceControl.class, int.class}, layer, 1);
             float scale = Math.min(
                     hostWidth / (float) Math.max(1, width),
                     hostHeight / (float) Math.max(1, height));
             float x = (hostWidth - width * scale) / 2f;
             float y = (hostHeight - height * scale) / 2f;
-            transaction.setMatrix(layer, scale, 0f, 0f, scale);
-            transaction.setPosition(layer, x, y);
+            invokeTransaction(transaction, "setMatrix", new Class<?>[]{SurfaceControl.class, float.class, float.class, float.class, float.class}, layer, scale, 0f, 0f, scale);
+            invokeTransaction(transaction, "setPosition", new Class<?>[]{SurfaceControl.class, float.class, float.class}, layer, x, y);
             try {
                 SurfaceControl.Transaction.class.getMethod(
                         "setWindowCrop", SurfaceControl.class, int.class, int.class)
                         .invoke(transaction, layer, width, height);
             } catch (Throwable ignored) {}
-            transaction.show(layer);
+            invokeTransaction(transaction, "show", new Class<?>[]{SurfaceControl.class}, layer);
             transaction.apply();
             mirrorLayer = layer;
             status = "Compositor mirror attached using SurfaceControl";
@@ -173,13 +176,20 @@ public final class DisplayUserService extends IDisplayService.Stub {
         }
     }
 
+    private static Object invokeTransaction(SurfaceControl.Transaction transaction, String name,
+                                             Class<?>[] parameterTypes, Object... args) throws Exception {
+        Method method = SurfaceControl.Transaction.class.getDeclaredMethod(name, parameterTypes);
+        method.setAccessible(true);
+        return method.invoke(transaction, args);
+    }
+
     private void releaseMirror() {
         SurfaceControl layer = mirrorLayer;
         mirrorLayer = null;
         if (layer == null) return;
         try {
             SurfaceControl.Transaction transaction = new SurfaceControl.Transaction();
-            transaction.remove(layer);
+            invokeTransaction(transaction, "remove", new Class<?>[]{SurfaceControl.class}, layer);
             transaction.apply();
         } catch (Throwable ignored) {}
         try { layer.release(); } catch (Throwable ignored) {}
