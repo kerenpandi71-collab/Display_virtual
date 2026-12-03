@@ -149,7 +149,9 @@ public final class DisplayUserService extends IDisplayService.Stub {
             tx.reparent(layer, host);
             tx.setLayer(layer, 1);
             float scale = Math.min(hostWidth / (float) width, hostHeight / (float) height);
-            tx.setMatrix(layer, scale, 0f, 0f, scale);
+            Method setMatrix = SurfaceControl.Transaction.class.getMethod(
+                    "setMatrix", SurfaceControl.class, float.class, float.class, float.class, float.class);
+            setMatrix.invoke(tx, layer, scale, 0f, 0f, scale);
             tx.setPosition(layer, (hostWidth - width * scale) / 2f,
                     (hostHeight - height * scale) / 2f);
             tx.show(layer);
