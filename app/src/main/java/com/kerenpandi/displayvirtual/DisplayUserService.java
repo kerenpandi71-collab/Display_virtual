@@ -33,6 +33,12 @@ public final class DisplayUserService extends IDisplayService.Stub {
     private String status = "Mirror service ready";
     private int width, height, density;
     private long lastDownTime;
+    private Object inputManagerInstance;
+    private Method setDisplayIdMethod;
+    private Method injectInputEventMethod;
+    private volatile long touchInjectedCount;
+    private volatile long touchRejectedCount;
+    private volatile String lastTouchError = "";
 
     public DisplayUserService(Context incoming) {
         Context shell = incoming;
@@ -47,6 +53,19 @@ public final class DisplayUserService extends IDisplayService.Stub {
         context = shell;
         displayManager = (DisplayManager) shell.getSystemService(Context.DISPLAY_SERVICE);
         identityStatus = identity;
+        try {
+            Class<?> inputManagerClass = Class.forName("android.hardware.input.InputManager");
+            Method getInstance = inputManagerClass.getDeclaredMethod("getInstance");
+            getInstance.setAccessible(true);
+            inputManagerInstance = getInstance.invoke(null);
+            setDisplayIdMethod = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
+            setDisplayIdMethod.setAccessible(true);
+            injectInputEventMethod = inputManagerClass.getDeclaredMethod(
+                    "injectInputEvent", InputEvent.class, int.class);
+            injectInputEventMethod.setAccessible(true);
+        } catch (Throwable error) {
+            lastTouchError = "InputManager init failed: " + describe(error);
+        }
         status = "Ready | " + identity;
     }
 
@@ -365,29 +384,37 @@ public final class DisplayUserService extends IDisplayService.Stub {
     @Override
     public synchronized String getStatus() {
         return status + " | displayId=" + displayId + " | uid=" + android.os.Process.myUid()
-                + " | api=" + Build.VERSION.SDK_INT + " | " + identityStatus;
+                + " | api=" + Build.VERSION.SDK_INT + " | touchAccepted=" + touchInjectedCount
+                + " | touchRejected=" + touchRejectedCount
+                + (lastTouchError.isEmpty() ? "" : " | touchError=" + lastTouchError)
+                + " | " + identityStatus;
     }
 
     @Override
-    public synchronized void injectTouch(MotionEvent event) {
-        if (displayId < 0 || event == null) return;
+    public void injectTouch(MotionEvent event) {
+        final int targetDisplay = displayId;
+        if (targetDisplay < 0 || event == null) return;
         try {
-            Method setDisplayId = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
-            setDisplayId.setAccessible(true);
-            setDisplayId.invoke(event, displayId);
-            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            Class<?> managerClass = Class.forName("android.hardware.input.InputManager");
-            Method getInstance = managerClass.getDeclaredMethod("getInstance");
-            getInstance.setAccessible(true);
-            Object manager = getInstance.invoke(null);
-            Method inject = managerClass.getDeclaredMethod("injectInputEvent", InputEvent.class, int.class);
-            inject.setAccessible(true);
-            Object accepted = inject.invoke(manager, event, 0);
-            if (Boolean.FALSE.equals(accepted)) {
-                status = "Touch injection rejected for display " + displayId;
+            if (inputManagerInstance == null || setDisplayIdMethod == null
+                    || injectInputEventMethod == null) {
+                throw new IllegalStateException(lastTouchError.isEmpty()
+                        ? "InputManager is not initialized" : lastTouchError);
             }
-        } catch (Throwable e) {
-            status = "Touch injection failed: " + describe(e);
+            setDisplayIdMethod.invoke(event, targetDisplay);
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            // Mode 0 is asynchronous: don't block the input dispatch thread waiting
+            // for the target display to finish processing each MOVE event.
+            Object accepted = injectInputEventMethod.invoke(inputManagerInstance, event, 0);
+            if (Boolean.FALSE.equals(accepted)) {
+                touchRejectedCount++;
+                lastTouchError = "InputManager rejected action=" + event.getAction()
+                        + " display=" + targetDisplay;
+            } else {
+                touchInjectedCount++;
+            }
+        } catch (Throwable error) {
+            touchRejectedCount++;
+            lastTouchError = "Touch injection failed: " + describe(error);
         } finally {
             try { event.recycle(); } catch (Throwable ignored) {}
         }
