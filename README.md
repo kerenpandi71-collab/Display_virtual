@@ -1,50 +1,51 @@
 # Display Virtual
 
-Alternatif ringan Samsung DeX untuk HP Android budget — dirancang & diuji untuk **Poco C55 / Redmi 12C** (Helio G85, micro-USB, Android 12/13, MIUI, tanpa DisplayPort Alt Mode).
+Android virtual-display preview for devices without wired video output.
 
-## Fitur (MVP)
+## Current architecture
 
-- **Launcher desktop** dengan taskbar: tombol Panduan, Settings, Refresh.
-- **Jendela freeform**: aplikasi yang dibuka lewat launcher ini muncul sebagai jendela bebas (drag, resize), bukan layar penuh — memakai `ActivityOptions.setLaunchWindowingMode(5)` via reflection.
-- **Deteksi status**: apakah freeform aktif dan berapa display yang terdeteksi.
-- **Panduan ADB** di dalam aplikasi untuk membuka freeform + desktop mode yang disembunyikan MIUI.
-- **`scripts/start-dex.sh`**: menjadikan layar PC sebagai "monitor" via scrcpy 3+ (`--new-display`) — HP jadi "CPU"-nya.
+- A native Android `SurfaceView` is the render target for the virtual display.
+- A Shizuku UserService runs display operations as shell/root identity.
+- The service creates a public, own-content-only virtual display and attaches the SurfaceView surface.
+- The app launches the device's native secondary home component when available:
+  `com.android.launcher3/com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher`.
+- Touch events on the preview are mapped to virtual-display coordinates and injected with the target display ID.
+- Display size and density can be changed from the app UI.
 
-## Batasan hardware (penting)
+No MediaProjection, external PC, scrcpy, or replacement launcher is used.
 
-Poco C55 / Redmi 12C **tidak bisa output video ke monitor fisik** (micro-USB, tanpa DP Alt Mode). Jalur yang tersedia:
+## Requirements
 
-1. Desktop freeform **di layar HP sendiri** (app ini).
-2. Virtual display yang di-**stream ke PC** lewat scrcpy (`--new-display`).
-
-## Setup di Poco C55 / Redmi 12C
-
-Jalankan dari PC dengan USB debugging aktif:
-
-```bash
-adb shell settings put global force_desktop_mode_on_external_displays 1
-adb shell settings put global force_freeform_window_management 1
-adb reboot
-```
-
-Setelah restart, jadikan aplikasi ini Home/launcher (Settings > Apps > Default apps > Home app).
+- Android 8.0+ (API 26+).
+- Shizuku installed and running (ADB or root backend).
+- Shizuku permission granted to Display Virtual.
+- A system that permits the Shizuku process to create a public virtual display.
+- For the Infinity X secondary home shortcut, the device must contain the component
+  `com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher`.
 
 ## Build
 
-Build otomatis lewat **GitHub Actions** (`.github/workflows/build.yml`) — APK debug tersedia sebagai artifact di setiap push/PR, dan terlampir otomatis ke release saat bikin tag.
+GitHub Actions builds the debug APK on every push to `main`, pull request, or manual dispatch.
 
-Manual (lokal): JDK 17 + Gradle 8.7:
+Artifact name: `DisplayVirtual-debug`.
+
+Local build requirements: JDK 17 and Gradle 8.9.
 
 ```bash
-gradle assembleDebug
+gradle --no-daemon assembleDebug
 ```
 
-## Struktur
+## First run
 
-```
-app/src/main/java/com/kerenpandi/displayvirtual/
-  MainActivity.kt    desktop launcher + launch freeform
-  GuideActivity.kt   panduan ADB di dalam aplikasi
-scripts/start-dex.sh virtual display via scrcpy 3+
-.github/workflows/build.yml
-```
+1. Start Shizuku.
+2. Open Display Virtual and grant Shizuku permission.
+3. Set the target resolution and density.
+4. Tap **CREATE**.
+5. Tap **OPEN HOME** to launch the native secondary home on the created display.
+6. Tap **STOP DISPLAY** before changing display dimensions.
+
+The preview is rendered directly into the app's SurfaceView. If Android rejects the public virtual-display flags, the app reports the permission failure rather than silently creating a private display that cannot host another package's launcher.
+
+## Diagnostics
+
+Use **REFRESH** to read the UserService UID, API level, display ID, and last operation result. The virtual display is released when **STOP DISPLAY** is pressed or the app is destroyed.
