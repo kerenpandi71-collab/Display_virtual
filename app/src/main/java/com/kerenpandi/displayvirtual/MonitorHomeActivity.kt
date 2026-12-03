@@ -2,6 +2,7 @@ package com.kerenpandi.displayvirtual
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
@@ -45,7 +46,19 @@ class MonitorHomeActivity : Activity() {
             AdapterView.OnItemClickListener { _, _, position, _ -> launch(entries[position]) }
 
         findViewById<Button>(R.id.btn_home_close).setOnClickListener { moveTaskToBack(true) }
+        applyWallpaper()
         loadApps()
+    }
+
+    private fun applyWallpaper() {
+        try {
+            val wallpaper = WallpaperManager.getInstance(this).fastDrawable
+                ?: WallpaperManager.getInstance(this).drawable
+            findViewById<View>(R.id.monitor_home_root).background = wallpaper
+            DiagLog.log("HomeMonitor", "wallpaper dipasang sebagai latar monitor")
+        } catch (e: Exception) {
+            DiagLog.logError("HomeMonitor", "wallpaper gagal dipasang", e)
+        }
     }
 
     private val shellExecutor = Executors.newSingleThreadExecutor()

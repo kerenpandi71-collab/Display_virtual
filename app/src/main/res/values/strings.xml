@@ -13,6 +13,7 @@
     <string name="log_clear">Bersihkan</string>
     <string name="log_close">Tutup</string>
     <string name="btn_keyboard">⌨ Keyboard</string>
+    <string name="btn_system">Sistem</string>
     <string name="btn_hide">✕ Tutup</string>
     <string name="btn_guide">Panduan</string>
     <string name="btn_settings">Settings</string>

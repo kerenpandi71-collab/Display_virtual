@@ -64,6 +64,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             AdapterView.OnItemClickListener { _, _, position, _ -> launchOnMonitor(apps[position]) }
 
         findViewById<Button>(R.id.btn_desktop).setOnClickListener { launchDesktop() }
+        findViewById<Button>(R.id.btn_system).setOnClickListener { launchSecondaryHome() }
         findViewById<Button>(R.id.btn_apps).setOnClickListener {
             loadApps()
             drawer.visibility = if (drawer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -329,17 +330,8 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             toast("Monitor belum siap, coba lagi.")
             return
         }
-        val secondaryHome = findSecondaryHomeComponent()
-        if (secondaryHome != null) {
-            DiagLog.log("Monitor", "pakai launcher sistem SECONDARY_HOME di display $displayId")
-            runShell(
-                "am start-activity --display $displayId -n $secondaryHome --activity-clear-task",
-                silent = false
-            )
-            return
-        }
         val component = "$packageName/${MonitorHomeActivity::class.java.name}"
-        DiagLog.log("Monitor", "taruh launcher di display $displayId (trusted=$usingTrustedDisplay)")
+        DiagLog.log("Monitor", "taruh launcher wallpaper di display $displayId (trusted=$usingTrustedDisplay)")
         if (usingTrustedDisplay) {
             val intent = Intent(this, MonitorHomeActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -353,6 +345,23 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
         }
         runShell(
             "am start-activity --display $displayId -n $component --activity-clear-task",
+            silent = false
+        )
+    }
+
+    private fun launchSecondaryHome() {
+        if (displayId == -1) {
+            toast("Monitor belum siap, coba lagi.")
+            return
+        }
+        val secondaryHome = findSecondaryHomeComponent()
+        if (secondaryHome == null) {
+            toast("Launcher sistem tidak mendukung SECONDARY_HOME.")
+            return
+        }
+        DiagLog.log("Monitor", "pakai launcher sistem SECONDARY_HOME di display $displayId")
+        runShell(
+            "am start-activity --display $displayId -n $secondaryHome --activity-clear-task",
             silent = false
         )
     }
