@@ -34,7 +34,8 @@ class ShellUserService : IShellService.Stub() {
                     }
                     failures.append("0x${flags.toString(16)}=displayId<0;")
                 } catch (t: Throwable) {
-                    val message = (t.message ?: t.javaClass.simpleName).take(140)
+                    val cause = if (t is java.lang.reflect.InvocationTargetException) (t.cause ?: t) else t
+                    val message = (cause.message ?: cause.javaClass.simpleName).take(140)
                     failures.append("0x${flags.toString(16)}=").append(message).append(';')
                 }
             }

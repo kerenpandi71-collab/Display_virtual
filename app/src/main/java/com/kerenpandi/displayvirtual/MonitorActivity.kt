@@ -135,11 +135,12 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                         if (report.startsWith("OK:")) {
                             val head = report.substringBefore(";").split(":")
                             displayId = head.getOrNull(1)?.toIntOrNull() ?: -1
-                            usingTrustedDisplay = displayId != -1
-                            val flagHex = head.getOrNull(2)?.lowercase().orEmpty()
-                            if (flagHex != "0x449") {
+                            val flagText = head.getOrNull(2)?.lowercase().orEmpty()
+                            val flagValue = flagText.removePrefix("0x").toIntOrNull(16) ?: 0
+                            usingTrustedDisplay = displayId != -1 && (flagValue and 0x400) != 0
+                            if (!usingTrustedDisplay) {
                                 toast(
-                                    "Monitor dibuat tanpa flag trusted ($flagHex): " +
+                                    "Monitor dibuat tanpa flag trusted ($flagText): " +
                                         "app dibuka via Shizuku"
                                 )
                             }
