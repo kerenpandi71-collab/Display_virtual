@@ -189,6 +189,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         root.addView(note)
 
         setContentView(root)
+        appendDiagnostic("Display Virtual started | Android API " + android.os.Build.VERSION.SDK_INT
+            + " | device=" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
     }
 
     private fun numberField(value: String): EditText = EditText(this).apply {
