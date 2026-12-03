@@ -2,11 +2,14 @@ package com.kerenpandi.displayvirtual
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Bundle
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -32,6 +35,11 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var drawer: GridView
     private var virtualDisplay: VirtualDisplay? = null
     private var displayId = -1
+    private var usingTrustedDisplay = false
+    private var shellService: IShellService? = null
+    private var connecting = false
+    private var lastSurface: android.view.Surface? = null
+    private var creating = false
     private var displayWidth = 0
     private var displayHeight = 0
     private var apps: List<AppInfo> = emptyList()
@@ -67,34 +75,145 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             } catch (ignored: Exception) {
             }
         }
+        bindShellService()
+    }
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            connecting = false
+            shellService = binder?.let { IShellService.Stub.asInterface(it) }
+            ensureDisplay()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            shellService = null
+        }
+    }
+
+    private fun userServiceArgs() = Shizuku.UserServiceArgs(
+        ComponentName(this, ShellUserService::class.java)
+    )
+        .processNameSuffix("shell")
+        .version(1)
+
+    private fun bindShellService() {
+        if (shellService != null || connecting || !shizukuBinderAlive() || !shizukuGranted()) return
+        connecting = true
+        try {
+            Shizuku.bindUserService(userServiceArgs(), serviceConnection)
+        } catch (e: Exception) {
+            connecting = false
+        }
+    }
+
+    private fun ensureDisplay() {
+        if (displayId != -1 || creating) return
+        val surface = lastSurface ?: return
+        val service = shellService
+        if (service != null) {
+            creating = true
+            val width = displayWidth
+            val height = displayHeight
+            shellExecutor.execute {
+                var result = "ERR:layanan shell tidak merespons"
+                try {
+                    result = service.createTrustedDisplay(
+                        "dex-monitor",
+                        width,
+                        height,
+                        resources.displayMetrics.densityDpi,
+                        surface
+                    )
+                } catch (e: Exception) {
+                    result = "ERR:${e.message ?: e.javaClass.simpleName}"
+                }
+                val report = result
+                runOnUiThread {
+                    creating = false
+                    if (displayId == -1 && lastSurface === surface) {
+                        if (report.startsWith("OK:")) {
+                            val parts = report.split(":")
+                            displayId = parts.getOrNull(1)?.toIntOrNull() ?: -1
+                            usingTrustedDisplay = displayId != -1
+                            if (parts.getOrNull(2)?.lowercase() != "0x64b") {
+                                toast("Monitor dibuat dengan flag terbatas: ${parts.getOrNull(2)}")
+                            }
+                        } else {
+                            toast("Gagal membuat monitor: ${report.removePrefix("ERR:")}")
+                            fallbackCreateDisplay(surface)
+                        }
+                    }
+                }
+            }
+        } else {
+            fallbackCreateDisplay(surface)
+        }
+    }
+
+    private fun fallbackCreateDisplay(surface: android.view.Surface) {
+        if (displayId != -1 || creating) return
+        creating = true
+        try {
+            val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
+            val display = dm.createVirtualDisplay(
+                "dex-monitor",
+                displayWidth,
+                displayHeight,
+                resources.displayMetrics.densityDpi,
+                surface,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+            )
+            virtualDisplay = display
+            displayId = display.display.displayId
+            usingTrustedDisplay = false
+            toast("Shizuku tidak aktif: monitor mode terbatas, aplikasi mungkin tidak bisa masuk.")
+        } catch (e: Exception) {
+            toast("Gagal membuat monitor: ${e.message}")
+        }
+        creating = false
+    }
+
+    private fun releaseDisplay() {
+        if (usingTrustedDisplay && displayId != -1) {
+            val service = shellService
+            val id = displayId
+            if (service != null) {
+                shellExecutor.execute {
+                    try {
+                        service.releaseDisplay(id)
+                    } catch (ignored: Exception) {
+                    }
+                }
+            }
+        }
+        virtualDisplay?.release()
+        virtualDisplay = null
+        displayId = -1
+        usingTrustedDisplay = false
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        virtualDisplay?.release()
-        val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
-        val display = dm.createVirtualDisplay(
-            "dex-monitor",
-            width,
-            height,
-            resources.displayMetrics.densityDpi,
-            holder.surface,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-        )
-        virtualDisplay = display
-        displayId = display.display.displayId
+        releaseDisplay()
         displayWidth = width
         displayHeight = height
+        lastSurface = holder.surface
+        bindShellService()
+        ensureDisplay()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        virtualDisplay?.release()
-        virtualDisplay = null
-        displayId = -1
+        releaseDisplay()
+        lastSurface = null
     }
 
     override fun onDestroy() {
+        releaseDisplay()
+        try {
+            Shizuku.unbindUserService(userServiceArgs(), serviceConnection, true)
+        } catch (ignored: Exception) {
+        }
         shellExecutor.shutdownNow()
         try {
             shellExecutor.awaitTermination(1, TimeUnit.SECONDS)
