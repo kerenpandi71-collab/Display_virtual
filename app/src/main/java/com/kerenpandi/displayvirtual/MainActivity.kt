@@ -364,6 +364,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val hostControl = mirrorHostControl
         if (surface == null || !surface.isValid || hostControl == null ||
             mirrorHostWidth <= 0 || mirrorHostHeight <= 0) {
+            mirrorAttachInProgress = false
             setStatus("Fullscreen Accessibility SurfaceView belum siap.")
             return
         }
