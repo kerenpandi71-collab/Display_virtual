@@ -14,6 +14,8 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -40,6 +42,38 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var displayId = -1
     private var remote: IDisplayService? = null
     private var binding = false
+    private var mirrorHostSurface: Surface? = null
+    private var mirrorHostControl: SurfaceControl? = null
+    private var mirrorHostWidth = 0
+    private var mirrorHostHeight = 0
+
+    private val accessibilityHostCallback = object : DisplayAccessibilityService.HostCallback {
+        override fun onSurfaceChanged(surface: Surface, control: SurfaceControl, width: Int, height: Int) {
+            mirrorHostSurface = surface
+            mirrorHostControl = control
+            mirrorHostWidth = width
+            mirrorHostHeight = height
+            appendDiagnostic("Fullscreen accessibility SurfaceView ready: ${width}x${height}")
+            if (remote != null && (pendingStart || displayId >= 0)) createVirtualDisplay()
+        }
+
+        override fun onSurfaceUnavailable() {
+            mirrorHostSurface = null
+            mirrorHostControl = null
+            mirrorHostWidth = 0
+            mirrorHostHeight = 0
+            try { remote?.detachSurface() } catch (_: Throwable) {}
+            appendDiagnostic("Fullscreen accessibility SurfaceView unavailable")
+        }
+
+        override fun onTouch(event: MotionEvent) {
+            forwardTouch(event, mirrorHostWidth, mirrorHostHeight)
+        }
+
+        override fun onStopRequested() {
+            stopDisplay()
+        }
+    }
 
     private val serviceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(packageName, DisplayUserService::class.java.name))
@@ -54,7 +88,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             remote = IDisplayService.Stub.asInterface(binder)
             binding = false
             setStatus("Shizuku UserService connected. UID service aktif.")
-            if (pendingStart && surfaceReady) createVirtualDisplay()
+            if (pendingStart) showAccessibilityMirrorHost()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -184,7 +218,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         ))
 
         val note = TextView(this).apply {
-            text = "Mirror memakai SurfaceControl atau VirtualDisplayConfig (trusted lalu untrusted). Accessibility dipakai untuk input/gesture, bukan untuk menangkap layar."
+            text = "Sesi aktif memakai fullscreen Accessibility SurfaceView sebagai host mirror. Sentuhan diteruskan ke display sumber."
             textSize = 10f
             setTextColor(Color.GRAY)
         }
@@ -255,16 +289,33 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun startDisplayFlow() {
+        if (!DisplayAccessibilityService.isConnected()) {
+            pendingStart = false
+            setStatus("Aktifkan layanan Accessibility Display Virtual terlebih dahulu.")
+            Toast.makeText(this, "Aktifkan Accessibility dahulu", Toast.LENGTH_LONG).show()
+            return
+        }
         pendingStart = true
         if (remote != null) {
-            if (surfaceReady) createVirtualDisplay() else setStatus("Menunggu SurfaceView siap...")
+            showAccessibilityMirrorHost()
             return
         }
         connectShizuku()
     }
 
+    private fun showAccessibilityMirrorHost() {
+        if (!DisplayAccessibilityService.showMirrorHost(accessibilityHostCallback)) {
+            pendingStart = false
+            setStatus("Gagal membuka fullscreen Accessibility SurfaceView. Periksa izin Accessibility.")
+            return
+        }
+        setStatus("Fullscreen Accessibility SurfaceView aktif; menunggu buffer...")
+        if (mirrorHostSurface?.isValid == true && mirrorHostControl != null) createVirtualDisplay()
+    }
+
     private fun connectShizuku() {
         if (!Shizuku.pingBinder()) {
+            pendingStart = false
             setStatus("Shizuku belum aktif. Jalankan Shizuku terlebih dahulu.")
             Toast.makeText(this, "Shizuku belum aktif", Toast.LENGTH_SHORT).show()
             return
@@ -300,23 +351,23 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus("UserService belum terhubung.")
             return
         }
-        if (!surfaceReady || !preview.holder.surface.isValid || preview.width <= 0 || preview.height <= 0) {
-            setStatus("SurfaceView belum siap.")
+        val surface = mirrorHostSurface
+        val hostControl = mirrorHostControl
+        if (surface == null || !surface.isValid || hostControl == null ||
+            mirrorHostWidth <= 0 || mirrorHostHeight <= 0) {
+            setStatus("Fullscreen Accessibility SurfaceView belum siap.")
             return
         }
         try {
             val config = readConfig()
-            val hostControl = SurfaceView::class.java
-                .getMethod("getSurfaceControl")
-                .invoke(preview) as android.view.SurfaceControl
             displayId = service.createDisplay(
-                preview.holder.surface,
+                surface,
                 hostControl,
                 config[0],
                 config[1],
                 config[2],
-                preview.width,
-                preview.height
+                mirrorHostWidth,
+                mirrorHostHeight
             )
             setStatus(service.status)
             if (displayId >= 0) {
@@ -356,9 +407,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun stopDisplay() {
         try {
+            pendingStart = false
             remote?.releaseDisplay()
             displayId = -1
-            pendingStart = false
+            DisplayAccessibilityService.hideMirrorHost()
+            mirrorHostSurface = null
+            mirrorHostControl = null
+            mirrorHostWidth = 0
+            mirrorHostHeight = 0
             refreshStatus()
         } catch (e: Throwable) {
             setStatus("Stop gagal: ${e.message}")
@@ -379,15 +435,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun forwardTouch(event: MotionEvent): Boolean {
+    private fun forwardTouch(event: MotionEvent, sourceWidth: Int, sourceHeight: Int): Boolean {
         val service = remote ?: return false
-        if (displayId < 0 || preview.width <= 0 || preview.height <= 0) return false
+        if (displayId < 0 || sourceWidth <= 0 || sourceHeight <= 0) return false
         val config = readConfig()
         val transformed = MotionEvent.obtain(event)
         return try {
             val matrix = Matrix().apply {
-                setScale(config[0].toFloat() / preview.width,
-                    config[1].toFloat() / preview.height)
+                setScale(config[0].toFloat() / sourceWidth,
+                    config[1].toFloat() / sourceHeight)
             }
             transformed.transform(matrix)
             service.injectTouch(transformed)
@@ -407,22 +463,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         appendDiagnostic("SurfaceView changed: ${width}x${height}, valid=${holder.surface.isValid}")
-        if (surfaceReady && pendingStart && remote != null) createVirtualDisplay()
+        // Active mirroring uses the dedicated fullscreen accessibility SurfaceView.
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceReady = false
         appendDiagnostic("SurfaceView destroyed")
-        try {
-            remote?.detachSurface()
-            setStatus("SurfaceView dilepas sementara; sesi display dipertahankan.")
-        } catch (_: Throwable) {
-        }
+        // The active mirror uses the dedicated fullscreen accessibility SurfaceView.
     }
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         try {
+            pendingStart = false
+            DisplayAccessibilityService.hideMirrorHost()
             remote?.releaseDisplay()
             if (binding || remote != null) {
                 Shizuku.unbindUserService(serviceArgs, serviceConnection, true)
