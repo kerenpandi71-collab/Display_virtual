@@ -154,7 +154,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
             setMatrix.invoke(tx, layer, scale, 0f, 0f, scale);
             tx.setPosition(layer, (hostWidth - width * scale) / 2f,
                     (hostHeight - height * scale) / 2f);
-            tx.show(layer);
+            invokeTransactionSurfaceMethod(tx, "show", layer);
             tx.apply();
             mirrorLayer = layer;
             status = "Mirror attached: IWindowManager.mirrorDisplay";
@@ -265,11 +265,31 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 + Integer.toHexString(flags) + " source=" + displayId;
     }
 
+    private static void invokeTransactionSurfaceMethod(SurfaceControl.Transaction transaction,
+                                                         String methodName, SurfaceControl surface)
+            throws Exception {
+        Method method = null;
+        Class<?> type = transaction.getClass();
+        while (type != null && method == null) {
+            try {
+                method = type.getDeclaredMethod(methodName, SurfaceControl.class);
+            } catch (NoSuchMethodException ignored) {
+                type = type.getSuperclass();
+            }
+        }
+        if (method == null) {
+            throw new NoSuchMethodException("SurfaceControl.Transaction." + methodName
+                    + "(SurfaceControl) unavailable on this Android build");
+        }
+        method.setAccessible(true);
+        method.invoke(transaction, surface);
+    }
+
     private void releaseMirror() {
         if (mirrorLayer != null) {
             try {
                 SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
-                tx.remove(mirrorLayer);
+                invokeTransactionSurfaceMethod(tx, "remove", mirrorLayer);
                 tx.apply();
             } catch (Throwable ignored) {}
             try { mirrorLayer.release(); } catch (Throwable ignored) {}
