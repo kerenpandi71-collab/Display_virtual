@@ -1,10 +1,9 @@
 package com.kerenpandi.displayvirtual;
 
-import android.view.Surface;
+import android.view.SurfaceControl;
 
 interface IDisplayService {
-    int createDisplay(in Surface surface, int width, int height, int densityDpi);
-    void detachSurface();
+    int createDisplay(in SurfaceControl hostControl, int width, int height, int densityDpi, int hostWidth, int hostHeight);
     void launchSecondaryHome();
     void releaseDisplay();
     int getDisplayId();
