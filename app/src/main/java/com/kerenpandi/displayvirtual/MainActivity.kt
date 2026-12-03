@@ -1,6 +1,8 @@
 package com.kerenpandi.displayvirtual
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.graphics.Color
@@ -29,6 +31,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var widthInput: EditText
     private lateinit var heightInput: EditText
     private lateinit var densityInput: EditText
+    private lateinit var logView: TextView
+    private val diagnosticLog = StringBuilder()
 
     private var surfaceReady = false
     private var pendingStart = false
@@ -144,6 +148,39 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         root.addView(statusView)
 
+        val logHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logTitle = TextView(this).apply {
+            text = "DIAGNOSTIC LOG"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        logHeader.addView(logTitle, LinearLayout.LayoutParams(0, dp(36), 1f))
+        logHeader.addView(actionButton("COPY LOG") { copyDiagnosticLog() },
+            LinearLayout.LayoutParams(dp(104), dp(36)))
+        logHeader.addView(actionButton("CLEAR LOG") { clearDiagnosticLog() },
+            LinearLayout.LayoutParams(dp(104), dp(36)))
+        root.addView(logHeader)
+
+        val logScroll = ScrollView(this).apply {
+            isFillViewport = false
+            setBackgroundColor(Color.rgb(8, 11, 14))
+        }
+        logView = TextView(this).apply {
+            text = "Belum ada log."
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(176, 210, 205))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        logScroll.addView(logView)
+        root.addView(logScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(116)
+        ))
+
         val note = TextView(this).apply {
             text = "Preview virtual display tampil di area hitam ini. Launcher secondary dijalankan setelah display berhasil dibuat."
             textSize = 10f
@@ -184,6 +221,33 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun setStatus(message: String) {
         if (::statusView.isInitialized) statusView.text = "Status: $message"
+        appendDiagnostic(message)
+    }
+
+    private fun appendDiagnostic(message: String) {
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+            .format(java.util.Date())
+        diagnosticLog.append("[").append(stamp).append("] ").append(message).append('\n')
+        if (diagnosticLog.length > 24000) {
+            diagnosticLog.delete(0, diagnosticLog.length - 18000)
+        }
+        if (::logView.isInitialized) {
+            logView.text = diagnosticLog.toString()
+        }
+    }
+
+    private fun copyDiagnosticLog() {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val text = if (diagnosticLog.isEmpty()) "No diagnostic logs" else diagnosticLog.toString()
+        clipboard.setPrimaryClip(ClipData.newPlainText("Display Virtual diagnostics", text))
+        Toast.makeText(this, "Log diagnostik disalin", Toast.LENGTH_SHORT).show()
+        appendDiagnostic("Diagnostic log copied to clipboard")
+    }
+
+    private fun clearDiagnosticLog() {
+        diagnosticLog.setLength(0)
+        if (::logView.isInitialized) logView.text = "Log dihapus."
+        Toast.makeText(this, "Log diagnostik dihapus", Toast.LENGTH_SHORT).show()
     }
 
     private fun startDisplayFlow() {
@@ -316,6 +380,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceReady = true
+        appendDiagnostic("SurfaceView created; valid=" + holder.surface.isValid)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -329,6 +394,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceReady = false
+        appendDiagnostic("SurfaceView destroyed")
         try {
             remote?.detachSurface()
             setStatus("SurfaceView dilepas sementara; sesi display dipertahankan.")
