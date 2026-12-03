@@ -4,7 +4,6 @@ import android.content.Context;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.IBinder;
-import android.provider.Settings;
 import android.view.Display;
 import android.view.InputEvent;
 import android.view.MotionEvent;
@@ -61,17 +60,18 @@ public final class DisplayUserService extends IDisplayService.Stub {
             }
 
             if (!previousOverlayCaptured) {
-                previousOverlaySpec = Settings.Global.getString(
-                        context.getContentResolver(), "overlay_display_devices");
+                previousOverlaySpec = runShell("settings get global overlay_display_devices");
+                if ("null".equals(previousOverlaySpec)) previousOverlaySpec = null;
                 previousOverlayCaptured = true;
             }
             String spec = width + "x" + height + "/" + densityDpi;
             String requestedSpec = previousOverlaySpec == null || previousOverlaySpec.trim().isEmpty()
                     ? spec : previousOverlaySpec + ";" + spec;
-            boolean written = Settings.Global.putString(
-                    context.getContentResolver(), "overlay_display_devices", requestedSpec);
-            if (!written) {
-                runShell("settings put global overlay_display_devices '" + requestedSpec + "'");
+            runShell("settings put global overlay_display_devices '" + requestedSpec + "'");
+            String appliedSpec = runShell("settings get global overlay_display_devices");
+            if (!requestedSpec.equals(appliedSpec)) {
+                throw new IllegalStateException("Overlay setting not applied; expected="
+                        + requestedSpec + ", actual=" + appliedSpec);
             }
             status = "Requested Android overlay display " + spec + "; waiting for DisplayManager";
 
@@ -222,8 +222,8 @@ public final class DisplayUserService extends IDisplayService.Stub {
     public synchronized void releaseDisplay() {
         releaseMirror();
         try {
-            Settings.Global.putString(context.getContentResolver(),
-                    "overlay_display_devices", previousOverlaySpec);
+            String restore = previousOverlaySpec == null ? "" : previousOverlaySpec;
+            runShell("settings put global overlay_display_devices '" + restore + "'");
         } catch (Throwable e) {
             status = "Mirror detached; overlay setting restore failed: " + e;
             return;
