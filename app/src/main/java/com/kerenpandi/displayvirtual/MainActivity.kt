@@ -93,12 +93,15 @@ class MainActivity : Activity() {
         apps = loadApps()
         adapter.notifyDataSetChanged()
 
-        val freeform = packageManager.hasSystemFeature(FEATURE_FREEFORM)
-        val freeformStatus = if (freeform) "AKTIF" else "NONAKTIF (tap Aktifkan)"
+        val shizukuStatus = try {
+            if (Shizuku.pingBinder()) "ON" else "OFF"
+        } catch (e: Exception) {
+            "OFF"
+        }
         val touchpadStatus = if (TouchpadOverlayService.isRunning) "ON" else "OFF"
         val a11yStatus = if (TouchpadAccessibility.instance != null) "OK" else "nonaktif"
         status.text =
-            "Freeform: $freeformStatus | Touchpad: $touchpadStatus | Klik/scroll: $a11yStatus"
+            "Shizuku: $shizukuStatus | Touchpad: $touchpadStatus | Klik/scroll: $a11yStatus"
     }
 
     private fun toggleTouchpad() {
@@ -230,7 +233,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val FEATURE_FREEFORM = "android.software.freeform_window_management"
         private const val REQUEST_SHIZUKU = 1
     }
 }

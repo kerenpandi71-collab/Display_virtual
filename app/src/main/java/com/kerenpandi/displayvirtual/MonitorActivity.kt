@@ -300,7 +300,10 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                 DiagLog.logError("Monitor", "startActivity launcher gagal, coba shell", e)
             }
         }
-        runShell("am start-activity --display $displayId -n $component", silent = false)
+        runShell(
+            "am start-activity --display $displayId -n $component --activity-clear-task",
+            silent = false
+        )
     }
 
     private fun launchOnMonitor(app: AppInfo) {

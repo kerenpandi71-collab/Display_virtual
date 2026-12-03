@@ -50,6 +50,7 @@
         <activity
             android:name=".MonitorHomeActivity"
             android:exported="true"
+            android:taskAffinity="com.kerenpandi.displayvirtual.monitor"
             android:excludeFromRecents="true" />
 
         <activity
