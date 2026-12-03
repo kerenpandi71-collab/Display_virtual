@@ -2,10 +2,13 @@ package com.kerenpandi.displayvirtual
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.RemoteException
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -14,6 +17,8 @@ import android.widget.Button
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
+import dev.rikka.shizuku.Shizuku
 
 data class AppInfo(val label: String, val packageName: String, val icon: Drawable?)
 
@@ -23,6 +28,17 @@ class MainActivity : Activity() {
     private lateinit var grid: GridView
     private lateinit var adapter: AppsAdapter
     private var apps: List<AppInfo> = emptyList()
+
+    private val shizukuPermissionListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == REQUEST_SHIZUKU) {
+                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                    runEnableCommands()
+                } else {
+                    toast("Izin Shizuku ditolak. Beri izin lalu tap Aktifkan lagi.")
+                }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +51,7 @@ class MainActivity : Activity() {
         grid.onItemClickListener =
             AdapterView.OnItemClickListener { _, _, position, _ -> launchApp(apps[position]) }
 
+        findViewById<Button>(R.id.btn_enable).setOnClickListener { enableFreeformViaShizuku() }
         findViewById<Button>(R.id.btn_guide).setOnClickListener {
             startActivity(Intent(this, GuideActivity::class.java))
         }
@@ -42,6 +59,13 @@ class MainActivity : Activity() {
             launchPackage("com.android.settings")
         }
         findViewById<Button>(R.id.btn_refresh).setOnClickListener { refresh() }
+
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -56,7 +80,7 @@ class MainActivity : Activity() {
         val freeform = packageManager.hasSystemFeature(FEATURE_FREEFORM)
         val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
         val displayCount = dm.displays.size
-        val freeformStatus = if (freeform) "AKTIF" else "NONAKTIF (buka Panduan)"
+        val freeformStatus = if (freeform) "AKTIF" else "NONAKTIF (tap Aktifkan)"
         status.text = "Freeform: $freeformStatus | Display: $displayCount | Apps: ${apps.size}"
     }
 
@@ -94,6 +118,71 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun enableFreeformViaShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                toast("Shizuku tidak berjalan. Install Shizuku, Start via Wireless debugging, lalu coba lagi.")
+                startActivity(Intent(this, GuideActivity::class.java))
+                return
+            }
+            if (Shizuku.isPreV11()) {
+                toast("Versi Shizuku terlalu lama. Update aplikasi Shizuku dulu.")
+                return
+            }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                runEnableCommands()
+            } else {
+                Shizuku.requestPermission(REQUEST_SHIZUKU)
+            }
+        } catch (e: RemoteException) {
+            toast("Gagal menghubungi Shizuku: ${e.message}")
+        }
+    }
+
+    private fun runEnableCommands() {
+        Thread {
+            try {
+                val command =
+                    "settings put global force_desktop_mode_on_external_displays 1" +
+                        " && settings put global force_freeform_window_management 1"
+                val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
+                val output = process.inputStream.bufferedReader().readText().trim()
+                val error = process.errorStream.bufferedReader().readText().trim()
+                val exitCode = process.waitFor()
+                runOnUiThread {
+                    if (exitCode == 0) {
+                        askReboot()
+                    } else {
+                        toast("Gagal: ${error.ifEmpty { output }.ifEmpty { "exit code $exitCode" }}")
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Gagal: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun askReboot() {
+        AlertDialog.Builder(this)
+            .setTitle("Berhasil")
+            .setMessage("Freeform diaktifkan. Restart HP sekarang agar berlaku?")
+            .setPositiveButton("Restart") { _, _ ->
+                Thread {
+                    try {
+                        Shizuku.newProcess(arrayOf("sh", "-c", "svc power reboot"), null, null)
+                            .waitFor()
+                    } catch (ignored: Exception) {
+                    }
+                }.start()
+            }
+            .setNegativeButton("Nanti", null)
+            .show()
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
     private inner class AppsAdapter : BaseAdapter() {
         override fun getCount(): Int = apps.size
         override fun getItem(position: Int): AppInfo = apps[position]
@@ -111,5 +200,6 @@ class MainActivity : Activity() {
     companion object {
         private const val FEATURE_FREEFORM = "android.software.freeform_window_management"
         private const val WINDOWING_MODE_FREEFORM = 5
+        private const val REQUEST_SHIZUKU = 1
     }
 }
