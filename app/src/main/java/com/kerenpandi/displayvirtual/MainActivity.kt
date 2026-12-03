@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +19,8 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import moe.shizuku.server.IRemoteProcess
+import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
 
 data class AppInfo(val label: String, val packageName: String, val icon: Drawable?)
@@ -145,21 +148,31 @@ class MainActivity : Activity() {
                 val command =
                     "settings put global force_desktop_mode_on_external_displays 1" +
                         " && settings put global force_freeform_window_management 1"
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-                val output = process.inputStream.bufferedReader().readText().trim()
-                val error = process.errorStream.bufferedReader().readText().trim()
-                val exitCode = process.waitFor()
-                runOnUiThread {
-                    if (exitCode == 0) {
-                        askReboot()
-                    } else {
-                        toast("Gagal: ${error.ifEmpty { output }.ifEmpty { "exit code $exitCode" }}")
-                    }
-                }
+                shizukuShell(command)
+                runOnUiThread { askReboot() }
             } catch (e: Exception) {
                 runOnUiThread { toast("Gagal: ${e.message}") }
             }
         }.start()
+    }
+
+    private fun shizukuShell(command: String) {
+        val binder = Shizuku.getBinder()
+            ?: throw IllegalStateException("Shizuku binder tidak tersedia")
+        val service = IShizukuService.Stub.asInterface(binder)
+        val remote = IRemoteProcess.Stub.asInterface(
+            service.newProcess(arrayOf("sh", "-c", command), null, null)
+        )
+        val output = ParcelFileDescriptor.AutoCloseInputStream(remote.inputStream)
+            .bufferedReader().readText().trim()
+        val error = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
+            .bufferedReader().readText().trim()
+        val exitCode = remote.waitFor()
+        if (exitCode != 0) {
+            throw IllegalStateException(
+                error.ifEmpty { output }.ifEmpty { "exit code $exitCode" }
+            )
+        }
     }
 
     private fun askReboot() {
@@ -169,8 +182,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Restart") { _, _ ->
                 Thread {
                     try {
-                        Shizuku.newProcess(arrayOf("sh", "-c", "svc power reboot"), null, null)
-                            .waitFor()
+                        shizukuShell("svc power reboot")
                     } catch (ignored: Exception) {
                     }
                 }.start()
