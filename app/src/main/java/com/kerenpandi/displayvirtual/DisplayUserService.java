@@ -50,32 +50,48 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 virtualDisplay = null;
             }
 
-            // SUPPORTS_TOUCH is a platform flag (0x40). Shizuku's shell/root
-            // UserService can request it without exposing hidden APIs to the UI process.
-            int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                    | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                    | 0x40;
-
-            virtualDisplay = displayManager.createVirtualDisplay(
-                    "DisplayVirtual-SurfaceView",
-                    width,
-                    height,
-                    densityDpi,
-                    surface,
-                    flags
-            );
-
-            if (virtualDisplay == null) {
-                status = "DisplayManager returned null";
-                return -1;
+            // Try the most capable public display first. Some ROMs reject TRUSTED
+            // for shell callers, so fall back without losing PUBLIC/OWN_CONTENT_ONLY.
+            int[] flagLadder = new int[] {
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY | 0x40 | 0x400,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY | 0x40,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+            };
+            Throwable lastFailure = null;
+            for (int flags : flagLadder) {
+                try {
+                    VirtualDisplay candidate = displayManager.createVirtualDisplay(
+                            "DisplayVirtual-SurfaceView",
+                            width,
+                            height,
+                            densityDpi,
+                            surface,
+                            flags
+                    );
+                    if (candidate == null) {
+                        lastFailure = new IllegalStateException("DisplayManager returned null for flags 0x"
+                                + Integer.toHexString(flags));
+                        continue;
+                    }
+                    virtualDisplay = candidate;
+                    this.width = width;
+                    this.height = height;
+                    this.density = densityDpi;
+                    int id = virtualDisplay.getDisplay().getDisplayId();
+                    status = "Virtual display active: ID " + id + " (" + width + "x" + height
+                            + " @ " + densityDpi + "dpi, flags=0x" + Integer.toHexString(flags) + ")";
+                    return id;
+                } catch (Throwable failure) {
+                    lastFailure = failure;
+                }
             }
-
-            this.width = width;
-            this.height = height;
-            this.density = densityDpi;
-            int id = virtualDisplay.getDisplay().getDisplayId();
-            status = "Virtual display active: ID " + id + " (" + width + "x" + height + " @ " + densityDpi + "dpi)";
-            return id;
+            status = "All PUBLIC display flag combinations rejected: "
+                    + (lastFailure == null ? "unknown error" : lastFailure.toString());
+            return -1;
         } catch (SecurityException e) {
             status = "Permission denied creating PUBLIC virtual display: " + e;
             return -1;
