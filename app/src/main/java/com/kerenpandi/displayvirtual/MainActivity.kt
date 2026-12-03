@@ -167,7 +167,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             holder.addCallback(this@MainActivity)
             isFocusable = true
             isFocusableInTouchMode = true
-            setOnTouchListener { _, event -> forwardTouch(event) }
+            setOnTouchListener { _, event -> forwardTouch(event, preview.width, preview.height) }
         }
         root.addView(preview, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
