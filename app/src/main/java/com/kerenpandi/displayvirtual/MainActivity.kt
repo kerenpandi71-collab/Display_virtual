@@ -183,7 +183,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         ))
 
         val note = TextView(this).apply {
-            text = "SurfaceView menampilkan compositor mirror dari overlay display. Aktifkan Accessibility untuk diagnostik perubahan jendela."
+            text = "Mirror memakai SurfaceControl atau VirtualDisplayConfig (trusted lalu untrusted). Accessibility dipakai untuk input/gesture, bukan untuk menangkap layar."
             textSize = 10f
             setTextColor(Color.GRAY)
         }
@@ -309,6 +309,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 .getMethod("getSurfaceControl")
                 .invoke(preview) as android.view.SurfaceControl
             displayId = service.createDisplay(
+                preview.holder.surface,
                 hostControl,
                 config[0],
                 config[1],
@@ -319,7 +320,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus(service.status)
             if (displayId >= 0) {
                 pendingStart = false
-                Toast.makeText(this, "Overlay mirror ID $displayId aktif", Toast.LENGTH_SHORT).show()
+                appendDiagnostic("Mirror pipeline attached; source overlay display ID=$displayId")
+                service.launchSecondaryHome()
+                appendDiagnostic("Secondary Home: ${service.status}")
+                setStatus(service.status)
+                Toast.makeText(this, "Display $displayId berhasil dibuat dan dimirror", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Throwable) {
             setStatus("Create mirror gagal: ${e.message}")
