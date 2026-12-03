@@ -17,6 +17,8 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 
 public final class DisplayUserService extends IDisplayService.Stub {
@@ -33,9 +35,14 @@ public final class DisplayUserService extends IDisplayService.Stub {
     private String status = "Mirror service ready";
     private int width, height, density;
     private long lastDownTime;
-    private Object inputManagerInstance;
+    private Object inputManagerService;
     private Method setDisplayIdMethod;
     private Method injectInputEventMethod;
+    private final ExecutorService inputExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "DisplayVirtual-Input");
+        thread.setDaemon(true);
+        return thread;
+    });
     private volatile long touchInjectedCount;
     private volatile long touchRejectedCount;
     private volatile String lastTouchError = "";
@@ -54,17 +61,16 @@ public final class DisplayUserService extends IDisplayService.Stub {
         displayManager = (DisplayManager) shell.getSystemService(Context.DISPLAY_SERVICE);
         identityStatus = identity;
         try {
-            Class<?> inputManagerClass = Class.forName("android.hardware.input.InputManager");
-            Method getInstance = inputManagerClass.getDeclaredMethod("getInstance");
-            getInstance.setAccessible(true);
-            inputManagerInstance = getInstance.invoke(null);
-            setDisplayIdMethod = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
-            setDisplayIdMethod.setAccessible(true);
-            injectInputEventMethod = inputManagerClass.getDeclaredMethod(
+            // Match Dextop's direct privileged path: talk to IInputManager's
+            // system-service binder, not the app-facing InputManager singleton.
+            inputManagerService = getSystemServiceInterface(
+                    "input", "android.hardware.input.IInputManager");
+            Class<?> inputManagerInterface = Class.forName("android.hardware.input.IInputManager");
+            injectInputEventMethod = inputManagerInterface.getMethod(
                     "injectInputEvent", InputEvent.class, int.class);
-            injectInputEventMethod.setAccessible(true);
+            setDisplayIdMethod = InputEvent.class.getMethod("setDisplayId", int.class);
         } catch (Throwable error) {
-            lastTouchError = "InputManager init failed: " + describe(error);
+            lastTouchError = "IInputManager init failed: " + describe(error);
         }
         status = "Ready | " + identity;
     }
@@ -393,30 +399,53 @@ public final class DisplayUserService extends IDisplayService.Stub {
     @Override
     public void injectTouch(MotionEvent event) {
         final int targetDisplay = displayId;
-        if (targetDisplay < 0 || event == null) return;
+        if (targetDisplay < 0 || event == null) {
+            if (event != null) event.recycle();
+            return;
+        }
+        final MotionEvent queuedEvent;
         try {
-            if (inputManagerInstance == null || setDisplayIdMethod == null
+            if (inputManagerService == null || setDisplayIdMethod == null
                     || injectInputEventMethod == null) {
                 throw new IllegalStateException(lastTouchError.isEmpty()
-                        ? "InputManager is not initialized" : lastTouchError);
+                        ? "IInputManager binder is not initialized" : lastTouchError);
             }
-            setDisplayIdMethod.invoke(event, targetDisplay);
-            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            // Mode 0 is asynchronous: don't block the input dispatch thread waiting
-            // for the target display to finish processing each MOVE event.
-            Object accepted = injectInputEventMethod.invoke(inputManagerInstance, event, 0);
-            if (Boolean.FALSE.equals(accepted)) {
-                touchRejectedCount++;
-                lastTouchError = "InputManager rejected action=" + event.getAction()
-                        + " display=" + targetDisplay;
-            } else {
-                touchInjectedCount++;
-            }
+            // Copy before returning from Binder. The dedicated serial executor
+            // preserves DOWN/MOVE/POINTER/UP ordering without blocking the UI.
+            queuedEvent = MotionEvent.obtain(event);
         } catch (Throwable error) {
             touchRejectedCount++;
-            lastTouchError = "Touch injection failed: " + describe(error);
-        } finally {
+            lastTouchError = "Touch queue failed: " + describe(error);
             try { event.recycle(); } catch (Throwable ignored) {}
+            return;
+        }
+        try { event.recycle(); } catch (Throwable ignored) {}
+        try {
+            inputExecutor.execute(() -> {
+                try {
+                    setDisplayIdMethod.invoke(queuedEvent, targetDisplay);
+                    queuedEvent.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                    // Dextop uses IInputManager.injectInputEvent with MODE_ASYNC (0).
+                    Object accepted = injectInputEventMethod.invoke(
+                            inputManagerService, queuedEvent, 0);
+                    if (Boolean.FALSE.equals(accepted)) {
+                        touchRejectedCount++;
+                        lastTouchError = "IInputManager rejected action="
+                                + queuedEvent.getAction() + " display=" + targetDisplay;
+                    } else {
+                        touchInjectedCount++;
+                    }
+                } catch (Throwable error) {
+                    touchRejectedCount++;
+                    lastTouchError = "Touch injection failed: " + describe(error);
+                } finally {
+                    queuedEvent.recycle();
+                }
+            });
+        } catch (Throwable error) {
+            queuedEvent.recycle();
+            touchRejectedCount++;
+            lastTouchError = "Touch executor rejected event: " + describe(error);
         }
     }
 
