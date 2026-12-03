@@ -2,16 +2,21 @@ package com.kerenpandi.displayvirtual;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.os.Binder;
 import android.os.Build;
 import android.os.IBinder;
 import android.view.Display;
 import android.view.InputEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.SurfaceControl;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
 
 import rikka.shizuku.ShizukuBinderWrapper;
 import rikka.shizuku.SystemServiceHelper;
@@ -24,6 +29,9 @@ public final class DisplayUserService extends IDisplayService.Stub {
     private String previousOverlaySpec;
     private boolean previousOverlayCaptured;
     private SurfaceControl mirrorLayer;
+    private Object recordingCallback;
+    private Object displayManagerService;
+    private Method releaseVirtualDisplay;
     private String status = "Mirror service ready";
     private int width, height, density;
     private long lastDownTime;
@@ -45,17 +53,19 @@ public final class DisplayUserService extends IDisplayService.Stub {
     }
 
     @Override
-    public synchronized int createDisplay(SurfaceControl hostControl, int width, int height,
-                                           int densityDpi, int hostWidth, int hostHeight) {
-        if (hostControl == null || width < 320 || height < 320 || densityDpi < 120
+    public synchronized int createDisplay(Surface hostSurface, SurfaceControl hostControl,
+                                           int width, int height, int densityDpi,
+                                           int hostWidth, int hostHeight) {
+        if (hostSurface == null || !hostSurface.isValid() || hostControl == null
+                || width < 320 || height < 320 || densityDpi < 120
                 || hostWidth < 1 || hostHeight < 1) {
-            status = "Invalid mirror host or display dimensions";
+            status = "Invalid SurfaceView Surface or display dimensions";
             return -1;
         }
         try {
             if (displayManager == null) throw new IllegalStateException("DisplayManager unavailable");
             if (displayId >= 0 && displayManager.getDisplay(displayId) != null) {
-                attachMirror(hostControl, hostWidth, hostHeight);
+                attachMirror(hostSurface, hostControl, hostWidth, hostHeight);
                 return displayId;
             }
 
@@ -63,6 +73,10 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 previousOverlaySpec = runShell("settings get global overlay_display_devices");
                 if ("null".equals(previousOverlaySpec)) previousOverlaySpec = null;
                 previousOverlayCaptured = true;
+            }
+            int beforeMax = -1;
+            for (Display d : displayManager.getDisplays()) {
+                beforeMax = Math.max(beforeMax, d.getDisplayId());
             }
             String spec = width + "x" + height + "/" + densityDpi;
             String requestedSpec = previousOverlaySpec == null || previousOverlaySpec.trim().isEmpty()
@@ -73,20 +87,17 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 throw new IllegalStateException("Overlay setting not applied; expected="
                         + requestedSpec + ", actual=" + appliedSpec);
             }
-            status = "Requested Android overlay display " + spec + "; waiting for DisplayManager";
 
-            int before = -1;
-            for (Display d : displayManager.getDisplays()) {
-                if (d.getDisplayId() != Display.DEFAULT_DISPLAY) {
-                    before = Math.max(before, d.getDisplayId());
-                }
-            }
             Display found = null;
-            for (int attempt = 0; attempt < 40; attempt++) {
-                Thread.sleep(150);
+            StringBuilder observed = new StringBuilder();
+            for (int attempt = 0; attempt < 50; attempt++) {
+                Thread.sleep(120);
                 for (Display d : displayManager.getDisplays()) {
-                    if (d.getDisplayId() != Display.DEFAULT_DISPLAY
-                            && (before < 0 || d.getDisplayId() > before)) {
+                    if (d.getDisplayId() <= beforeMax || d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                    int type = getDisplayType(d);
+                    if (observed.length() > 0) observed.append(", ");
+                    observed.append("id=").append(d.getDisplayId()).append("/type=").append(type);
+                    if (type == 4) {
                         found = d;
                         break;
                     }
@@ -94,33 +105,36 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 if (found != null) break;
             }
             if (found == null) {
-                throw new IllegalStateException("Android did not publish a new TYPE_OVERLAY display");
+                throw new IllegalStateException("New overlay display not found; observed=" + observed);
             }
             displayId = found.getDisplayId();
             this.width = width;
             this.height = height;
             this.density = densityDpi;
-            attachMirror(hostControl, hostWidth, hostHeight);
-            status = "Overlay display active and mirrored: ID " + displayId + " ("
-                    + width + "x" + height + " @ " + densityDpi + "dpi)";
+            attachMirror(hostSurface, hostControl, hostWidth, hostHeight);
+            status = "Overlay source ID " + displayId + " mirrored to SurfaceView";
             return displayId;
         } catch (Throwable e) {
-            status = "Mirror display creation failed: " + rootMessage(e) + " | " + identityStatus;
+            status = "Display creation/mirror failed: " + describe(e) + " | " + identityStatus;
             return -1;
         }
     }
 
-    private void attachMirror(SurfaceControl host, int hostWidth, int hostHeight) throws Exception {
-        releaseMirror();
-        SurfaceControl layer = null;
-        Throwable firstFailure = null;
-
+    private static int getDisplayType(Display display) {
         try {
-            Class<?> builderClass = Class.forName("android.view.SurfaceControl$Builder");
-            Object builder = builderClass.getDeclaredConstructor().newInstance();
-            Method setName = builderClass.getMethod("setName", String.class);
-            setName.invoke(builder, "DisplayVirtual-Mirror-" + displayId);
-            layer = (SurfaceControl) builderClass.getMethod("build").invoke(builder);
+            Method method = Display.class.getMethod("getType");
+            return ((Number) method.invoke(display)).intValue();
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private void attachMirror(Surface destination, SurfaceControl host,
+                              int hostWidth, int hostHeight) throws Exception {
+        releaseMirror();
+        Throwable windowManagerFailure = null;
+        try {
+            SurfaceControl layer = SurfaceControl.class.getConstructor().newInstance();
             IBinder raw = SystemServiceHelper.getSystemService("window");
             IBinder wrapped = new ShizukuBinderWrapper(raw);
             Class<?> stub = Class.forName("android.view.IWindowManager$Stub");
@@ -129,70 +143,143 @@ public final class DisplayUserService extends IDisplayService.Stub {
                     "mirrorDisplay", int.class, SurfaceControl.class);
             Object result = mirror.invoke(windowManager, displayId, layer);
             if (result instanceof Boolean && !((Boolean) result)) {
-                throw new IllegalStateException("IWindowManager rejected mirrorDisplay");
+                throw new IllegalStateException("IWindowManager.mirrorDisplay returned false");
             }
-        } catch (Throwable e) {
-            firstFailure = e;
-            if (layer != null) {
-                try { layer.release(); } catch (Throwable ignored) {}
-                layer = null;
-            }
-        }
-
-        if (layer == null) {
-            try {
-                Method mirror = SurfaceControl.class.getDeclaredMethod("mirrorDisplay", int.class);
-                mirror.setAccessible(true);
-                layer = (SurfaceControl) mirror.invoke(null, displayId);
-            } catch (Throwable fallback) {
-                if (firstFailure != null) fallback.addSuppressed(firstFailure);
-                throw new IllegalStateException("No compositor mirror backend: " + rootMessage(fallback), fallback);
-            }
+            SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
+            tx.reparent(layer, host);
+            tx.setLayer(layer, 1);
+            float scale = Math.min(hostWidth / (float) width, hostHeight / (float) height);
+            tx.setMatrix(layer, scale, 0f, 0f, scale);
+            tx.setPosition(layer, (hostWidth - width * scale) / 2f,
+                    (hostHeight - height * scale) / 2f);
+            tx.show(layer);
+            tx.apply();
+            mirrorLayer = layer;
+            status = "Mirror attached: IWindowManager.mirrorDisplay";
+            return;
+        } catch (Throwable error) {
+            windowManagerFailure = error;
+            status = "IWindowManager mirror unavailable; trying recording mirror: " + describe(error);
         }
 
         try {
-            SurfaceControl.Transaction transaction = new SurfaceControl.Transaction();
-            invokeTransaction(transaction, "reparent", new Class<?>[]{SurfaceControl.class, SurfaceControl.class}, layer, host);
-            invokeTransaction(transaction, "setLayer", new Class<?>[]{SurfaceControl.class, int.class}, layer, 1);
-            float scale = Math.min(
-                    hostWidth / (float) Math.max(1, width),
-                    hostHeight / (float) Math.max(1, height));
-            float x = (hostWidth - width * scale) / 2f;
-            float y = (hostHeight - height * scale) / 2f;
-            invokeTransaction(transaction, "setMatrix", new Class<?>[]{SurfaceControl.class, float.class, float.class, float.class, float.class}, layer, scale, 0f, 0f, scale);
-            invokeTransaction(transaction, "setPosition", new Class<?>[]{SurfaceControl.class, float.class, float.class}, layer, x, y);
+            attachRecordingMirror(destination, hostWidth, hostHeight, true);
+            status = "Mirror attached: VirtualDisplayConfig setDisplayIdToMirror (trusted)";
+            return;
+        } catch (Throwable trustedFailure) {
             try {
-                SurfaceControl.Transaction.class.getMethod(
-                        "setWindowCrop", SurfaceControl.class, int.class, int.class)
-                        .invoke(transaction, layer, width, height);
-            } catch (Throwable ignored) {}
-            invokeTransaction(transaction, "show", new Class<?>[]{SurfaceControl.class}, layer);
-            transaction.apply();
-            mirrorLayer = layer;
-            status = "Compositor mirror attached using SurfaceControl";
-        } catch (Throwable e) {
-            try { layer.release(); } catch (Throwable ignored) {}
-            throw e;
+                attachRecordingMirror(destination, hostWidth, hostHeight, false);
+                status = "Mirror attached: VirtualDisplayConfig setDisplayIdToMirror (untrusted)";
+                return;
+            } catch (Throwable untrustedFailure) {
+                if (windowManagerFailure != null) untrustedFailure.addSuppressed(windowManagerFailure);
+                untrustedFailure.addSuppressed(trustedFailure);
+                throw new IllegalStateException("All mirror backends failed: " + describe(untrustedFailure),
+                        untrustedFailure);
+            }
         }
     }
 
-    private static Object invokeTransaction(SurfaceControl.Transaction transaction, String name,
-                                             Class<?>[] parameterTypes, Object... args) throws Exception {
-        Method method = SurfaceControl.Transaction.class.getDeclaredMethod(name, parameterTypes);
-        method.setAccessible(true);
-        return method.invoke(transaction, args);
+    private void attachRecordingMirror(Surface destination, int hostWidth, int hostHeight,
+                                       boolean trusted) throws Exception {
+        final String managerName = "android.hardware.display.IDisplayManager";
+        Class<?> managerClass = Class.forName(managerName);
+        Class<?> configClass = Class.forName("android.hardware.display.VirtualDisplayConfig");
+        Class<?> builderClass = Class.forName("android.hardware.display.VirtualDisplayConfig$Builder");
+        Class<?> callbackClass = Class.forName("android.hardware.display.IVirtualDisplayCallback");
+        Object builder = builderClass.getConstructor(String.class, int.class, int.class, int.class)
+                .newInstance("DisplayVirtual-Mirror-" + displayId,
+                        Math.max(1, hostWidth), Math.max(1, hostHeight), density);
+        builderClass.getMethod("setSurface", Surface.class).invoke(builder, destination);
+        builderClass.getMethod("setDisplayIdToMirror", int.class).invoke(builder, displayId);
+        int flags = 1 | 16 | (trusted ? 1024 : 0); // PUBLIC | AUTO_MIRROR | optional TRUSTED
+        builderClass.getMethod("setFlags", int.class).invoke(builder, flags);
+        Object config = builderClass.getMethod("build").invoke(builder);
+
+        Binder callbackBinder = new Binder();
+        InvocationHandler handler = (proxy, method, args) -> {
+            if ("asBinder".equals(method.getName())) return callbackBinder;
+            if ("toString".equals(method.getName())) return "DisplayVirtualMirrorCallback";
+            if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+            if ("equals".equals(method.getName())) return proxy == (args == null ? null : args[0]);
+            Class<?> result = method.getReturnType();
+            if (result == boolean.class) return false;
+            if (result == int.class) return 0;
+            if (result == long.class) return 0L;
+            return null;
+        };
+        Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(),
+                new Class<?>[]{callbackClass}, handler);
+
+        IBinder raw = SystemServiceHelper.getSystemService("display");
+        IBinder wrapped = new ShizukuBinderWrapper(raw);
+        Object service = Class.forName(managerName + "$Stub")
+                .getMethod("asInterface", IBinder.class).invoke(null, wrapped);
+        Method create = null;
+        for (Method method : managerClass.getMethods()) {
+            if (!"createVirtualDisplay".equals(method.getName())
+                    || method.getReturnType() != int.class) continue;
+            boolean hasConfig = false, hasCallback = false;
+            for (Class<?> type : method.getParameterTypes()) {
+                if (type.isAssignableFrom(configClass)) hasConfig = true;
+                if (type.isAssignableFrom(callbackClass)) hasCallback = true;
+            }
+            if (hasConfig && hasCallback) { create = method; break; }
+        }
+        if (create == null) throw new NoSuchMethodException("IDisplayManager.createVirtualDisplay(config, callback)");
+        final Object finalConfig = config;
+        final Object finalCallback = callback;
+        Object[] args = new Object[create.getParameterCount()];
+        Class<?>[] types = create.getParameterTypes();
+        for (int i = 0; i < types.length; i++) {
+            Class<?> type = types[i];
+            if (type.isAssignableFrom(configClass)) args[i] = finalConfig;
+            else if (type.isAssignableFrom(callbackClass)) args[i] = finalCallback;
+            else if (type == String.class) args[i] = "com.android.shell";
+            else if (type == boolean.class) args[i] = false;
+            else if (type == int.class) args[i] = 0;
+            else if (type == long.class) args[i] = 0L;
+            else args[i] = null;
+        }
+        int mirrorDisplayId = ((Number) create.invoke(service, args)).intValue();
+        if (mirrorDisplayId < 0) throw new IllegalStateException("createVirtualDisplay returned " + mirrorDisplayId);
+
+        Method release = null;
+        for (Method method : managerClass.getMethods()) {
+            if ("releaseVirtualDisplay".equals(method.getName())
+                    && method.getParameterCount() == 1
+                    && method.getParameterTypes()[0].isAssignableFrom(callbackClass)) {
+                release = method;
+                break;
+            }
+        }
+        if (release == null) {
+            throw new NoSuchMethodException("IDisplayManager.releaseVirtualDisplay(callback)");
+        }
+        recordingCallback = callback;
+        displayManagerService = service;
+        releaseVirtualDisplay = release;
+        status = "Recording mirror created id=" + mirrorDisplayId + " flags=0x"
+                + Integer.toHexString(flags) + " source=" + displayId;
     }
 
     private void releaseMirror() {
-        SurfaceControl layer = mirrorLayer;
-        mirrorLayer = null;
-        if (layer == null) return;
-        try {
-            SurfaceControl.Transaction transaction = new SurfaceControl.Transaction();
-            invokeTransaction(transaction, "remove", new Class<?>[]{SurfaceControl.class}, layer);
-            transaction.apply();
-        } catch (Throwable ignored) {}
-        try { layer.release(); } catch (Throwable ignored) {}
+        if (mirrorLayer != null) {
+            try {
+                SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
+                tx.remove(mirrorLayer);
+                tx.apply();
+            } catch (Throwable ignored) {}
+            try { mirrorLayer.release(); } catch (Throwable ignored) {}
+            mirrorLayer = null;
+        }
+        if (recordingCallback != null && displayManagerService != null && releaseVirtualDisplay != null) {
+            try { releaseVirtualDisplay.invoke(displayManagerService, recordingCallback); }
+            catch (Throwable ignored) {}
+        }
+        recordingCallback = null;
+        displayManagerService = null;
+        releaseVirtualDisplay = null;
     }
 
     @Override
@@ -214,7 +301,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
                     + " -n com.android.launcher3/com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher";
             status = "Secondary Home: " + runShell(command);
         } catch (Throwable e) {
-            status = "Secondary Home launch failed: " + e;
+            status = "Secondary Home launch failed: " + describe(e);
         }
     }
 
@@ -258,8 +345,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 Method getInstance = managerClass.getDeclaredMethod("getInstance");
                 getInstance.setAccessible(true);
                 Object manager = getInstance.invoke(null);
-                Method inject = managerClass.getDeclaredMethod(
-                        "injectInputEvent", InputEvent.class, int.class);
+                Method inject = managerClass.getDeclaredMethod("injectInputEvent", InputEvent.class, int.class);
                 inject.setAccessible(true);
                 inject.invoke(manager, event, 0);
             } finally {
@@ -267,7 +353,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) lastDownTime = 0;
         } catch (Throwable e) {
-            status = "Touch injection failed: " + rootMessage(e);
+            status = "Touch injection failed: " + describe(e);
         }
     }
 
@@ -287,9 +373,20 @@ public final class DisplayUserService extends IDisplayService.Stub {
         return output.toString().trim();
     }
 
-    private static String rootMessage(Throwable error) {
+    private static String describe(Throwable error) {
+        StringBuilder out = new StringBuilder();
         Throwable current = error;
-        while (current.getCause() != null && current.getCause() != current) current = current.getCause();
-        return current.toString();
+        while (current != null) {
+            if (out.length() > 0) out.append(" <- ");
+            out.append(current.getClass().getSimpleName()).append(": ").append(current.getMessage());
+            for (Throwable suppressed : current.getSuppressed()) {
+                out.append(" [suppressed: ").append(suppressed.getClass().getSimpleName())
+                        .append(": ").append(suppressed.getMessage()).append("]");
+            }
+            Throwable cause = current.getCause();
+            if (cause == current) break;
+            current = cause;
+        }
+        return out.toString();
     }
 }
