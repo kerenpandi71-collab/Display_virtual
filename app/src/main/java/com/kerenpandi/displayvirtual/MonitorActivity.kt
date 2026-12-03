@@ -36,6 +36,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
     private var virtualDisplay: VirtualDisplay? = null
     private var displayId = -1
     private var usingTrustedDisplay = false
+    private var createdViaService = false
     private var shellService: IShellService? = null
     private var connecting = false
     private var lastSurface: android.view.Surface? = null
@@ -174,6 +175,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                         if (report.startsWith("OK:")) {
                             val head = report.substringBefore(";").split(":")
                             displayId = head.getOrNull(1)?.toIntOrNull() ?: -1
+                            createdViaService = displayId != -1
                             val flagText = head.getOrNull(2)?.lowercase().orEmpty()
                             val flagValue = flagText.removePrefix("0x").toIntOrNull(16) ?: 0
                             usingTrustedDisplay = displayId != -1 && (flagValue and 0x400) != 0
@@ -223,7 +225,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun releaseDisplay() {
-        if (usingTrustedDisplay && displayId != -1) {
+        if (createdViaService && displayId != -1) {
             val service = shellService
             val id = displayId
             if (service != null) {
@@ -239,6 +241,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
         virtualDisplay = null
         displayId = -1
         usingTrustedDisplay = false
+        createdViaService = false
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
