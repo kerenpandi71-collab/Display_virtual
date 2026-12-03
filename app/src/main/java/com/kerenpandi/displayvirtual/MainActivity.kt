@@ -67,6 +67,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mirrorHostControl = null
             mirrorHostWidth = 0
             mirrorHostHeight = 0
+            touchTransformReady = false
             mirrorAttached = false
             try { remote?.detachSurface() } catch (_: Throwable) {}
             appendDiagnostic("Fullscreen accessibility SurfaceView unavailable; mirror will reattach when Surface returns")
