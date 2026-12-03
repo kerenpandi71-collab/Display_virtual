@@ -18,8 +18,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 
-import rikka.shizuku.ShizukuBinderWrapper;
-import rikka.shizuku.SystemServiceHelper;
 
 public final class DisplayUserService extends IDisplayService.Stub {
     private final Context context;
@@ -135,10 +133,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
         Throwable windowManagerFailure = null;
         try {
             SurfaceControl layer = SurfaceControl.class.getConstructor().newInstance();
-            IBinder raw = SystemServiceHelper.getSystemService("window");
-            IBinder wrapped = new ShizukuBinderWrapper(raw);
-            Class<?> stub = Class.forName("android.view.IWindowManager$Stub");
-            Object windowManager = stub.getMethod("asInterface", IBinder.class).invoke(null, wrapped);
+            Object windowManager = getSystemServiceInterface("window", "android.view.IWindowManager");
             Method mirror = Class.forName("android.view.IWindowManager").getMethod(
                     "mirrorDisplay", int.class, SurfaceControl.class);
             Object result = mirror.invoke(windowManager, displayId, layer);
@@ -213,10 +208,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
         Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(),
                 new Class<?>[]{callbackClass}, handler);
 
-        IBinder raw = SystemServiceHelper.getSystemService("display");
-        IBinder wrapped = new ShizukuBinderWrapper(raw);
-        Object service = Class.forName(managerName + "$Stub")
-                .getMethod("asInterface", IBinder.class).invoke(null, wrapped);
+        Object service = getSystemServiceInterface("display", managerName);
         Method create = null;
         for (Method method : managerClass.getMethods()) {
             if (!"createVirtualDisplay".equals(method.getName())
@@ -283,6 +275,22 @@ public final class DisplayUserService extends IDisplayService.Stub {
         }
         method.setAccessible(true);
         method.invoke(transaction, surface);
+    }
+
+    /** UserService already runs as the Shizuku shell UID. Do not wrap this binder
+     * with ShizukuBinderWrapper: that wrapper belongs to the app-side process and
+     * requires the Shizuku binder handshake, which is absent in this service. */
+    private static Object getSystemServiceInterface(String serviceName, String interfaceName)
+            throws Exception {
+        Class<?> manager = Class.forName("android.os.ServiceManager");
+        Method getService = manager.getDeclaredMethod("getService", String.class);
+        getService.setAccessible(true);
+        IBinder binder = (IBinder) getService.invoke(null, serviceName);
+        if (binder == null || !binder.isBinderAlive()) {
+            throw new IllegalStateException("System service binder unavailable: " + serviceName);
+        }
+        Class<?> stub = Class.forName(interfaceName + "$Stub");
+        return stub.getMethod("asInterface", IBinder.class).invoke(null, binder);
     }
 
     private void releaseMirror() {
