@@ -46,6 +46,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var mirrorHostControl: SurfaceControl? = null
     private var mirrorHostWidth = 0
     private var mirrorHostHeight = 0
+    @Volatile private var mirrorAttachInProgress = false
+    @Volatile private var mirrorAttached = false
 
     private val accessibilityHostCallback = object : DisplayAccessibilityService.HostCallback {
         override fun onSurfaceChanged(surface: Surface, control: SurfaceControl, width: Int, height: Int) {
@@ -62,8 +64,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mirrorHostControl = null
             mirrorHostWidth = 0
             mirrorHostHeight = 0
+            mirrorAttached = false
             try { remote?.detachSurface() } catch (_: Throwable) {}
-            appendDiagnostic("Fullscreen accessibility SurfaceView unavailable")
+            appendDiagnostic("Fullscreen accessibility SurfaceView unavailable; mirror will reattach when Surface returns")
         }
 
         override fun onTouch(event: MotionEvent) {
@@ -351,6 +354,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus("UserService belum terhubung.")
             return
         }
+        if (mirrorAttached || mirrorAttachInProgress) {
+            appendDiagnostic("Mirror attach skipped: already attached or attaching")
+            return
+        }
+        mirrorAttachInProgress = true
+        val previousDisplayId = displayId
         val surface = mirrorHostSurface
         val hostControl = mirrorHostControl
         if (surface == null || !surface.isValid || hostControl == null ||
@@ -371,15 +380,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             )
             setStatus(service.status)
             if (displayId >= 0) {
+                mirrorAttached = true
                 pendingStart = false
                 appendDiagnostic("Mirror pipeline attached; source overlay display ID=$displayId")
-                service.launchSecondaryHome()
-                appendDiagnostic("Secondary Home: ${service.status}")
+                if (previousDisplayId < 0) {
+                    service.launchSecondaryHome()
+                    appendDiagnostic("Secondary Home: ${service.status}")
+                } else {
+                    appendDiagnostic("Mirror surface restored for existing display ID=$displayId")
+                }
                 setStatus(service.status)
                 Toast.makeText(this, "Display $displayId berhasil dibuat dan dimirror", Toast.LENGTH_SHORT).show()
+            } else {
+                mirrorAttached = false
+                setStatus(service.status)
             }
         } catch (e: Throwable) {
+            mirrorAttached = false
             setStatus("Create mirror gagal: ${e.message}")
+        } finally {
+            mirrorAttachInProgress = false
         }
     }
 
@@ -410,6 +430,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             pendingStart = false
             remote?.releaseDisplay()
             displayId = -1
+            mirrorAttached = false
+            mirrorAttachInProgress = false
             DisplayAccessibilityService.hideMirrorHost()
             mirrorHostSurface = null
             mirrorHostControl = null
@@ -476,6 +498,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         try {
             pendingStart = false
+            mirrorAttached = false
+            mirrorAttachInProgress = false
             DisplayAccessibilityService.hideMirrorHost()
             remote?.releaseDisplay()
             if (binding || remote != null) {
