@@ -28,6 +28,7 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
     private var windowManager: WindowManager? = null
     private var hostRoot: FrameLayout? = null
     private var hostSurface: SurfaceView? = null
+    private var stopControl: TextView? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,6 +48,9 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
 
         val surface = SurfaceView(this).apply {
             setBackgroundColor(Color.BLACK)
+            // SurfaceView buffers are otherwise composed behind the opaque
+            // accessibility window, which makes a successful mirror look black.
+            setZOrderOnTop(true)
             holder.setFormat(PixelFormat.OPAQUE)
             holder.addCallback(this@DisplayAccessibilityService)
             setOnTouchListener { _, event ->
@@ -73,10 +77,6 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(surface, FrameLayout.LayoutParams(-1, -1))
-            addView(stop, FrameLayout.LayoutParams(-2, dp(48), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(18)
-                marginEnd = dp(14)
-            })
         }
         val params = WindowManager.LayoutParams(
             -1,
@@ -99,15 +99,31 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
 
         return try {
             manager.addView(root, params)
+            val stopParams = WindowManager.LayoutParams(
+                -2, dp(48),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = dp(14)
+                y = dp(18)
+                title = "Display Virtual Stop Control"
+            }
+            manager.addView(stop, stopParams)
             hostRoot = root
             hostSurface = surface
+            stopControl = stop
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putString(KEY_LAST_EVENT, "Fullscreen accessibility mirror host shown")
                 .apply()
             true
         } catch (error: Throwable) {
+            runCatching { manager.removeViewImmediate(stop) }
             hostRoot = null
             hostSurface = null
+            stopControl = null
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putString(KEY_LAST_EVENT, "Mirror host failed: ${error.javaClass.simpleName}: ${error.message}")
                 .apply()
@@ -119,6 +135,8 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
         hostSurface?.holder?.removeCallback(this)
         hostCallback?.onSurfaceUnavailable()
         hostSurface = null
+        stopControl?.let { control -> runCatching { windowManager?.removeViewImmediate(control) } }
+        stopControl = null
         hostRoot?.let { root ->
             runCatching { windowManager?.removeViewImmediate(root) }
         }
