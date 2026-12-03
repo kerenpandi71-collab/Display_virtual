@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:fitsSystemWindows="true">
+
+    <SurfaceView
+        android:id="@+id/monitor_surface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="#AA1b1f26"
+        android:padding="6dp">
+
+        <Button
+            android:id="@+id/btn_desktop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_desktop" />
+
+        <Button
+            android:id="@+id/btn_apps"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/btn_apps" />
+
+        <Button
+            android:id="@+id/btn_system"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/btn_system" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btn_close"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_hide" />
+    </LinearLayout>
+
+    <GridView
+        android:id="@+id/drawer"
+        android:layout_width="match_parent"
+        android:layout_height="280dp"
+        android:layout_gravity="bottom"
+        android:background="#E6101216"
+        android:numColumns="auto_fit"
+        android:columnWidth="96dp"
+        android:stretchMode="columnWidth"
+        android:verticalSpacing="12dp"
+        android:horizontalSpacing="12dp"
+        android:padding="12dp"
+        android:visibility="gone" />
+
+</FrameLayout>
