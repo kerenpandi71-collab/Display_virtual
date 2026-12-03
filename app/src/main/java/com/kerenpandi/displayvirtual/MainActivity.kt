@@ -238,6 +238,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         try {
             val config = readConfig()
+            val frame = preview.holder.surfaceFrame
+            if (frame.width() != config[0] || frame.height() != config[1]) {
+                pendingStart = true
+                preview.holder.setFixedSize(config[0], config[1])
+                setStatus("Menyiapkan buffer SurfaceView ${config[0]}x${config[1]}...")
+                return
+            }
             displayId = service.createDisplay(preview.holder.surface, config[0], config[1], config[2])
             setStatus(service.status)
             if (displayId >= 0) {
@@ -309,12 +316,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceReady = true
-        if (pendingStart && remote != null) createVirtualDisplay()
-        else if (displayId >= 0 && remote != null) createVirtualDisplay()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (displayId >= 0 && remote != null && holder.surface.isValid) createVirtualDisplay()
+        val target = readConfig()
+        if (holder.surface.isValid && width == target[0] && height == target[1]) {
+            if ((pendingStart || displayId >= 0) && remote != null) createVirtualDisplay()
+        } else if (pendingStart) {
+            setStatus("Menunggu buffer SurfaceView sesuai resolusi target...")
+        }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
