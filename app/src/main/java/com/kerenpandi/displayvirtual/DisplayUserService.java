@@ -330,8 +330,10 @@ public final class DisplayUserService extends IDisplayService.Stub {
             return;
         }
         try {
+            // Android's am start parser on this build does not accept
+            // --activity-new-task. The shell start command already creates a
+            // launch task; keep only supported display/action/category/component args.
             String command = "am start --display " + displayId
-                    + " --activity-new-task --activity-multiple-task --activity-clear-top"
                     + " -a android.intent.action.MAIN"
                     + " -c android.intent.category.SECONDARY_HOME"
                     + " -n com.android.launcher3/com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher";
