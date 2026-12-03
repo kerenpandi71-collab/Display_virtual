@@ -143,6 +143,11 @@ public final class DisplayUserService extends IDisplayService.Stub {
             SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
             tx.reparent(layer, host);
             tx.setLayer(layer, 1);
+            // Match Dextop's layer mirror: constrain the mirrored display to
+            // the logical content bounds before scaling it into the host.
+            Method setWindowCrop = SurfaceControl.Transaction.class.getMethod(
+                    "setWindowCrop", SurfaceControl.class, int.class, int.class);
+            setWindowCrop.invoke(tx, layer, width, height);
             float scale = Math.min(hostWidth / (float) width, hostHeight / (float) height);
             Method setMatrix = SurfaceControl.Transaction.class.getMethod(
                     "setMatrix", SurfaceControl.class, float.class, float.class, float.class, float.class);
@@ -326,6 +331,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
         }
         try {
             String command = "am start --display " + displayId
+                    + " --activity-new-task --activity-multiple-task --activity-clear-top"
                     + " -a android.intent.action.MAIN"
                     + " -c android.intent.category.SECONDARY_HOME"
                     + " -n com.android.launcher3/com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher";
