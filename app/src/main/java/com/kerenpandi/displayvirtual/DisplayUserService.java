@@ -186,6 +186,12 @@ public final class DisplayUserService extends IDisplayService.Stub {
     }
 
     @Override
+    public synchronized void detachSurface() {
+        releaseMirror();
+        status = "SurfaceView mirror detached; overlay display retained";
+    }
+
+    @Override
     public synchronized void launchSecondaryHome() {
         if (displayId < 0) {
             status = "Create overlay display first";
