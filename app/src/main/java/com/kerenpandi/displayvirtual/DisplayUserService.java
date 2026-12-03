@@ -361,29 +361,27 @@ public final class DisplayUserService extends IDisplayService.Stub {
     }
 
     @Override
-    public synchronized void injectTouch(int action, float x, float y, long downTime, long eventTime) {
-        if (displayId < 0) return;
+    public synchronized void injectTouch(MotionEvent event) {
+        if (displayId < 0 || event == null) return;
         try {
-            if (action == MotionEvent.ACTION_DOWN) lastDownTime = downTime;
-            long effectiveDownTime = lastDownTime == 0 ? downTime : lastDownTime;
-            MotionEvent event = MotionEvent.obtain(effectiveDownTime, eventTime, action, x, y, 0);
-            try {
-                Method setDisplayId = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
-                setDisplayId.setAccessible(true);
-                setDisplayId.invoke(event, displayId);
-                Class<?> managerClass = Class.forName("android.hardware.input.InputManager");
-                Method getInstance = managerClass.getDeclaredMethod("getInstance");
-                getInstance.setAccessible(true);
-                Object manager = getInstance.invoke(null);
-                Method inject = managerClass.getDeclaredMethod("injectInputEvent", InputEvent.class, int.class);
-                inject.setAccessible(true);
-                inject.invoke(manager, event, 0);
-            } finally {
-                event.recycle();
+            Method setDisplayId = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
+            setDisplayId.setAccessible(true);
+            setDisplayId.invoke(event, displayId);
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            Class<?> managerClass = Class.forName("android.hardware.input.InputManager");
+            Method getInstance = managerClass.getDeclaredMethod("getInstance");
+            getInstance.setAccessible(true);
+            Object manager = getInstance.invoke(null);
+            Method inject = managerClass.getDeclaredMethod("injectInputEvent", InputEvent.class, int.class);
+            inject.setAccessible(true);
+            Object accepted = inject.invoke(manager, event, 0);
+            if (Boolean.FALSE.equals(accepted)) {
+                status = "Touch injection rejected for display " + displayId;
             }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) lastDownTime = 0;
         } catch (Throwable e) {
             status = "Touch injection failed: " + describe(e);
+        } finally {
+            try { event.recycle(); } catch (Throwable ignored) {}
         }
     }
 
