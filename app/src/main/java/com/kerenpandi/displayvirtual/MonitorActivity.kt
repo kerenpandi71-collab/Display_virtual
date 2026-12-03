@@ -76,6 +76,45 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         bindShellService()
+        logSecondaryHomeSupport()
+    }
+
+    private fun logSecondaryHomeSupport() {
+        val handlers = try {
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_SECONDARY_HOME),
+                0
+            )
+        } catch (e: Exception) {
+            DiagLog.logError("Launcher", "query SECONDARY_HOME gagal", e)
+            emptyList()
+        }
+        if (handlers.isEmpty()) {
+            DiagLog.log(
+                "Launcher",
+                "tidak ada launcher sistem dengan SECONDARY_HOME; DESKTOP memakai launcher app"
+            )
+        } else {
+            handlers.forEach {
+                DiagLog.log(
+                    "Launcher",
+                    "SECONDARY_HOME tersedia: ${it.activityInfo.packageName}/${it.activityInfo.name}"
+                )
+            }
+        }
+    }
+
+    private fun findSecondaryHomeComponent(): String? {
+        return try {
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_SECONDARY_HOME),
+                0
+            ).firstOrNull()?.let {
+                ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString()
+            }
+        } catch (ignored: Exception) {
+            null
+        }
     }
 
     private val serviceConnection = object : ServiceConnection {
@@ -285,6 +324,15 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
     private fun launchDesktop() {
         if (displayId == -1) {
             toast("Monitor belum siap, coba lagi.")
+            return
+        }
+        val secondaryHome = findSecondaryHomeComponent()
+        if (secondaryHome != null) {
+            DiagLog.log("Monitor", "pakai launcher sistem SECONDARY_HOME di display $displayId")
+            runShell(
+                "am start-activity --display $displayId -n $secondaryHome --activity-clear-task",
+                silent = false
+            )
             return
         }
         val component = "$packageName/${MonitorHomeActivity::class.java.name}"
