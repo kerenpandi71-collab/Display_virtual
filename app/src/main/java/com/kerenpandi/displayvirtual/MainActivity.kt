@@ -46,6 +46,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var mirrorHostControl: SurfaceControl? = null
     private var mirrorHostWidth = 0
     private var mirrorHostHeight = 0
+    private val touchTransform = Matrix()
+    private var touchTransformReady = false
     @Volatile private var mirrorAttachInProgress = false
     @Volatile private var mirrorAttached = false
 
@@ -55,6 +57,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mirrorHostControl = control
             mirrorHostWidth = width
             mirrorHostHeight = height
+            updateTouchTransform()
             appendDiagnostic("Fullscreen accessibility SurfaceView ready: ${width}x${height}")
             if (remote != null && (pendingStart || displayId >= 0)) createVirtualDisplay()
         }
@@ -438,6 +441,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mirrorHostControl = null
             mirrorHostWidth = 0
             mirrorHostHeight = 0
+            touchTransformReady = false
             refreshStatus()
         } catch (e: Throwable) {
             setStatus("Stop gagal: ${e.message}")
@@ -458,21 +462,39 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    // Keep the input map identical to the mirror's uniform scale + centered crop.
+    private fun updateTouchTransform() {
+        val config = readConfig()
+        val hostW = mirrorHostWidth
+        val hostH = mirrorHostHeight
+        if (hostW <= 0 || hostH <= 0 || config[0] <= 0 || config[1] <= 0) {
+            touchTransformReady = false
+            return
+        }
+        val scale = minOf(hostW.toFloat() / config[0], hostH.toFloat() / config[1])
+        val offsetX = (hostW - config[0] * scale) / 2f
+        val offsetY = (hostH - config[1] * scale) / 2f
+        val inverse = 1f / scale
+        touchTransform.setValues(floatArrayOf(
+            inverse, 0f, -offsetX * inverse,
+            0f, inverse, -offsetY * inverse,
+            0f, 0f, 1f
+        ))
+        touchTransformReady = true
+    }
+
     private fun forwardTouch(event: MotionEvent, sourceWidth: Int, sourceHeight: Int): Boolean {
         val service = remote ?: return false
         if (displayId < 0 || sourceWidth <= 0 || sourceHeight <= 0) return false
-        val config = readConfig()
+        if (!touchTransformReady) updateTouchTransform()
+        if (!touchTransformReady) return false
         val transformed = MotionEvent.obtain(event)
         return try {
-            val matrix = Matrix().apply {
-                setScale(config[0].toFloat() / sourceWidth,
-                    config[1].toFloat() / sourceHeight)
-            }
-            transformed.transform(matrix)
+            transformed.transform(touchTransform)
             service.injectTouch(transformed)
             true
         } catch (e: Throwable) {
-            appendDiagnostic("Touch forwarding failed: ${e.message}")
+            appendDiagnostic("Touch forwarding failed action=${event.actionMasked}: ${e.message}")
             true
         } finally {
             transformed.recycle()
