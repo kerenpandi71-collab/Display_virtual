@@ -20,7 +20,7 @@ class ShellUserService : IShellService.Stub() {
     ): String {
         return try {
             require(surface.isValid) { "Surface tidak valid" }
-            var lastError: Throwable? = null
+            val failures = StringBuilder()
             for (flags in FLAG_LADDER) {
                 try {
                     val config = platform.buildConfig(name, width, height, density, surface, flags)
@@ -28,13 +28,17 @@ class ShellUserService : IShellService.Stub() {
                     val displayId = platform.create(config, callback)
                     if (displayId >= 0) {
                         synchronized(callbacks) { callbacks[displayId] = callback }
-                        return "OK:$displayId:0x${flags.toString(16)}"
+                        val report = StringBuilder("OK:$displayId:0x${flags.toString(16)}")
+                        if (failures.isNotEmpty()) report.append(';').append(failures)
+                        return report.toString()
                     }
+                    failures.append("0x${flags.toString(16)}=displayId<0;")
                 } catch (t: Throwable) {
-                    lastError = t
+                    val message = (t.message ?: t.javaClass.simpleName).take(140)
+                    failures.append("0x${flags.toString(16)}=").append(message).append(';')
                 }
             }
-            "ERR:${lastError?.message ?: "permintaan display ditolak sistem"}"
+            "ERR:${failures.ifEmpty { "permintaan display ditolak sistem" }}"
         } catch (t: Throwable) {
             "ERR:${t.message ?: t.javaClass.simpleName}"
         }

@@ -5,6 +5,7 @@ import android.app.ActivityOptions
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -13,6 +14,11 @@ import android.widget.Button
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+import moe.shizuku.server.IRemoteProcess
+import moe.shizuku.server.IShizukuService
+import rikka.shizuku.Shizuku
 
 class MonitorHomeActivity : Activity() {
 
@@ -23,6 +29,11 @@ class MonitorHomeActivity : Activity() {
     )
 
     private var entries: List<Entry> = emptyList()
+
+    override fun onDestroy() {
+        shellExecutor.shutdownNow()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,10 +48,13 @@ class MonitorHomeActivity : Activity() {
         loadApps()
     }
 
+    private val shellExecutor = Executors.newSingleThreadExecutor()
+
     private fun launch(entry: Entry) {
         val intent = packageManager.getLaunchIntentForPackage(entry.packageName) ?: return
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val display = display?.displayId ?: return
+        DiagLog.log("HomeMonitor", "buka ${entry.packageName} di display $display")
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(display)
         try {
             ActivityOptions::class.java.getMethod(
@@ -51,12 +65,41 @@ class MonitorHomeActivity : Activity() {
         }
         val bounds = Rect(0, 0, displayWidth(), displayHeight())
         options.launchBounds = bounds
-        DiagLog.log("HomeMonitor", "buka ${entry.packageName} di display $display")
         try {
             startActivity(intent, options.toBundle())
+            return
         } catch (e: Exception) {
-            DiagLog.logError("HomeMonitor", "gagal buka ${entry.packageName}", e)
+            DiagLog.logError("HomeMonitor", "startActivity ditolak, coba via Shizuku", e)
         }
+        val component = intent.component?.flattenToString()
+        if (component != null) {
+            shellAm("am start-activity --display $display -n $component")
+        }
+    }
+
+    private fun shellAm(command: String) {
+        shellExecutor.execute {
+            try {
+                val binder = Shizuku.getBinder()
+                    ?: throw IllegalStateException("Shizuku binder tidak tersedia")
+                val service = IShizukuService.Stub.asInterface(binder)
+                val remote = service.newProcess(arrayOf("sh", "-c", command), null, null)
+                val error = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
+                    .bufferedReader().readText().trim()
+                val exitCode = remote.waitFor()
+                DiagLog.log("HomeMonitor", "'$command' exit=$exitCode err=${error.ifEmpty { "-" }}")
+                if (exitCode != 0) {
+                    runOnUiThread { toast("Gagal: ${error.ifEmpty { "exit code $exitCode" }}") }
+                }
+            } catch (e: Exception) {
+                DiagLog.logError("HomeMonitor", "'$command' gagal", e)
+                runOnUiThread { toast("Gagal: ${e.message}") }
+            }
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun displayWidth(): Int = display?.mode?.physicalWidth ?: 1280

@@ -133,11 +133,15 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                     creating = false
                     if (displayId == -1 && lastSurface === surface) {
                         if (report.startsWith("OK:")) {
-                            val parts = report.split(":")
-                            displayId = parts.getOrNull(1)?.toIntOrNull() ?: -1
+                            val head = report.substringBefore(";").split(":")
+                            displayId = head.getOrNull(1)?.toIntOrNull() ?: -1
                             usingTrustedDisplay = displayId != -1
-                            if (parts.getOrNull(2)?.lowercase() != "0x449") {
-                                toast("Monitor dibuat dengan flag terbatas: ${parts.getOrNull(2)}")
+                            val flagHex = head.getOrNull(2)?.lowercase().orEmpty()
+                            if (flagHex != "0x449") {
+                                toast(
+                                    "Monitor dibuat tanpa flag trusted ($flagHex): " +
+                                        "app dibuka via Shizuku"
+                                )
                             }
                             setupFreeformOnDisplay(displayId)
                         } else {
@@ -147,7 +151,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                     }
                 }
             }
-        } else {
+        } else if (!shizukuBinderAlive() || !shizukuGranted()) {
             fallbackCreateDisplay(surface)
         }
     }
@@ -163,7 +167,8 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                 displayHeight,
                 resources.displayMetrics.densityDpi,
                 surface,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
             )
             virtualDisplay = display
             displayId = display.display.displayId
@@ -281,19 +286,20 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             toast("Monitor belum siap, coba lagi.")
             return
         }
-        val intent = Intent(this, MonitorHomeActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
-        DiagLog.log("Monitor", "taruh launcher di display $displayId")
-        try {
-            startActivity(intent, options.toBundle())
-        } catch (e: Exception) {
-            DiagLog.logError("Monitor", "gagal taruh launcher", e)
-            runShell(
-                "am start-activity --display $displayId -n ${packageName}/MonitorHomeActivity",
-                silent = false
-            )
+        val component = "$packageName/${MonitorHomeActivity::class.java.name}"
+        DiagLog.log("Monitor", "taruh launcher di display $displayId (trusted=$usingTrustedDisplay)")
+        if (usingTrustedDisplay) {
+            val intent = Intent(this, MonitorHomeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+            try {
+                startActivity(intent, options.toBundle())
+                return
+            } catch (e: Exception) {
+                DiagLog.logError("Monitor", "startActivity launcher gagal, coba shell", e)
+            }
         }
+        runShell("am start-activity --display $displayId -n $component", silent = false)
     }
 
     private fun launchOnMonitor(app: AppInfo) {
@@ -304,28 +310,28 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
-        try {
-            ActivityOptions::class.java.getMethod(
-                "setLaunchWindowingMode",
-                Int::class.javaPrimitiveType
-            ).invoke(options, 5)
-        } catch (ignored: Throwable) {
-        }
-        options.launchBounds = android.graphics.Rect(0, 0, displayWidth, displayHeight)
-        DiagLog.log("Monitor", "buka ${app.packageName} di display $displayId (freeform)")
-        var started = false
-        try {
-            startActivity(intent, options.toBundle())
-            started = true
-        } catch (e: Exception) {
-            DiagLog.logError("Monitor", "startActivity gagal, coba via shell", e)
-        }
-        if (!started) {
-            val component = intent.component?.flattenToString()
-            if (component != null) {
-                runShell("am start-activity --display $displayId -n $component", silent = false)
+        DiagLog.log("Monitor", "buka ${app.packageName} di display $displayId (trusted=$usingTrustedDisplay)")
+        if (usingTrustedDisplay) {
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+            try {
+                ActivityOptions::class.java.getMethod(
+                    "setLaunchWindowingMode",
+                    Int::class.javaPrimitiveType
+                ).invoke(options, 5)
+            } catch (ignored: Throwable) {
             }
+            options.launchBounds = android.graphics.Rect(0, 0, displayWidth, displayHeight)
+            try {
+                startActivity(intent, options.toBundle())
+                drawer.visibility = View.GONE
+                return
+            } catch (e: Exception) {
+                DiagLog.logError("Monitor", "startActivity gagal, coba via shell", e)
+            }
+        }
+        val component = intent.component?.flattenToString()
+        if (component != null) {
+            runShell("am start-activity --display $displayId -n $component", silent = false)
         }
         drawer.visibility = View.GONE
     }
@@ -370,9 +376,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                 val error = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
                     .bufferedReader().readText().trim()
                 val exitCode = remote.waitFor()
-                if (exitCode != 0 || error.isNotEmpty()) {
-                    DiagLog.log("Shell", "'$command' exit=$exitCode err=${error.ifEmpty { "-" }}")
-                }
+                DiagLog.log("Shell", "'$command' exit=$exitCode err=${error.ifEmpty { "-" }}")
                 if (exitCode != 0 && !silent) {
                     runOnUiThread { toast("Gagal: ${error.ifEmpty { "exit code $exitCode" }}") }
                 }

@@ -1,7 +1,6 @@
 package com.kerenpandi.displayvirtual
 
 import android.app.Activity
-import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -138,24 +137,7 @@ class MainActivity : Activity() {
     private fun launchPackage(packageName: String) {
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val options = freeformOptions()
-        try {
-            startActivity(intent, options)
-        } catch (e: Exception) {
-            startActivity(intent)
-        }
-    }
-
-    private fun freeformOptions(): Bundle? {
-        return try {
-            val options = ActivityOptions.makeBasic()
-            ActivityOptions::class.java
-                .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                .invoke(options, WINDOWING_MODE_FREEFORM)
-            options.toBundle()
-        } catch (e: Exception) {
-            null
-        }
+        startActivity(intent)
     }
 
     private fun enableFreeformViaShizuku() {
@@ -183,11 +165,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val command =
-                    "settings put global force_desktop_mode_on_external_displays 1" +
-                        " && settings put global force_freeform_window_management 1" +
-                        " && settings put global enable_freeform_support 1" +
-                        " && settings put global force_resizable_activities 1"
-                DiagLog.log("Enable", "terapkan pengaturan freeform via Shizuku")
+                    "settings put global enable_freeform_support 1" +
+                        " && settings put global force_resizable_activities 1" +
+                        " && settings delete global force_desktop_mode_on_external_displays" +
+                        " && settings delete global force_freeform_window_management"
+                DiagLog.log("Enable", "terapkan pengaturan freeform gaya Dextop via Shizuku")
                 shizukuShell(command)
                 runOnUiThread { askReboot() }
             } catch (e: Exception) {
@@ -249,7 +231,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val FEATURE_FREEFORM = "android.software.freeform_window_management"
-        private const val WINDOWING_MODE_FREEFORM = 5
         private const val REQUEST_SHIZUKU = 1
     }
 }
