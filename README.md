@@ -9,6 +9,8 @@ Alternatif ringan Samsung DeX untuk HP Android budget — dirancang & diuji untu
 - **Jendela freeform**: aplikasi yang dibuka lewat launcher ini muncul sebagai jendela bebas (drag, resize), bukan layar penuh — memakai `ActivityOptions.setLaunchWindowingMode(5)` via reflection.
 - **Deteksi status**: apakah freeform aktif dan berapa display yang terdeteksi.
 - **Panduan ADB** di dalam aplikasi untuk membuka freeform + desktop mode yang disembunyikan MIUI.
+- **Touchpad + kursor virtual**: panel overlay melayang — geser 1 jari untuk memindahkan kursor, tap untuk klik, geser 2 jari untuk scroll (klik/scroll dieksekusi lewat AccessibilityService `dispatchGesture`).
+- **Keyboard virtual**: IME bawaan app (QWERTY + simbol + shift) yang bisa dipakai di aplikasi mana pun.
 - **`scripts/start-dex.sh`**: menjadikan layar PC sebagai "monitor" via scrcpy 3+ (`--new-display`) — HP jadi "CPU"-nya.
 
 ## Batasan hardware (penting)

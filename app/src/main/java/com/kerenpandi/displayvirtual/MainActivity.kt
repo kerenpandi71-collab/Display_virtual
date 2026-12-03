@@ -7,11 +7,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.Button
@@ -55,6 +58,11 @@ class MainActivity : Activity() {
             AdapterView.OnItemClickListener { _, _, position, _ -> launchApp(apps[position]) }
 
         findViewById<Button>(R.id.btn_enable).setOnClickListener { enableFreeformViaShizuku() }
+        findViewById<Button>(R.id.btn_touchpad).setOnClickListener { toggleTouchpad() }
+        findViewById<Button>(R.id.btn_keyboard).setOnClickListener {
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                .showInputMethodPicker()
+        }
         findViewById<Button>(R.id.btn_guide).setOnClickListener {
             startActivity(Intent(this, GuideActivity::class.java))
         }
@@ -81,10 +89,33 @@ class MainActivity : Activity() {
         adapter.notifyDataSetChanged()
 
         val freeform = packageManager.hasSystemFeature(FEATURE_FREEFORM)
-        val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
-        val displayCount = dm.displays.size
         val freeformStatus = if (freeform) "AKTIF" else "NONAKTIF (tap Aktifkan)"
-        status.text = "Freeform: $freeformStatus | Display: $displayCount | Apps: ${apps.size}"
+        val touchpadStatus = if (TouchpadOverlayService.isRunning) "ON" else "OFF"
+        val a11yStatus = if (TouchpadAccessibility.instance != null) "OK" else "nonaktif"
+        status.text =
+            "Freeform: $freeformStatus | Touchpad: $touchpadStatus | Klik/scroll: $a11yStatus"
+    }
+
+    private fun toggleTouchpad() {
+        when {
+            TouchpadOverlayService.isRunning ->
+                stopService(Intent(this, TouchpadOverlayService::class.java))
+            !Settings.canDrawOverlays(this) -> {
+                toast("Izinkan 'Tampilkan di atas aplikasi lain' lalu tap Touchpad lagi.")
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }
+            TouchpadAccessibility.instance == null -> {
+                toast("Aktifkan dulu aksesibilitas 'Display Virtual Touchpad' (lihat Panduan).")
+                startActivity(Intent(this, GuideActivity::class.java))
+            }
+            else -> startService(Intent(this, TouchpadOverlayService::class.java))
+        }
+        refresh()
     }
 
     private fun loadApps(): List<AppInfo> {
