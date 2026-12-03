@@ -160,9 +160,7 @@ class MainActivity : Activity() {
         val binder = Shizuku.getBinder()
             ?: throw IllegalStateException("Shizuku binder tidak tersedia")
         val service = IShizukuService.Stub.asInterface(binder)
-        val remote = IRemoteProcess.Stub.asInterface(
-            service.newProcess(arrayOf("sh", "-c", command), null, null)
-        )
+        val remote = service.newProcess(arrayOf("sh", "-c", command), null, null)
         val output = ParcelFileDescriptor.AutoCloseInputStream(remote.inputStream)
             .bufferedReader().readText().trim()
         val error = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
