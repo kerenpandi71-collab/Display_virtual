@@ -191,7 +191,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
     }
 
     @Override
-    protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags)
+    public boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags)
             throws android.os.RemoteException {
         if (code == 16777114) {
             releaseDisplay();
