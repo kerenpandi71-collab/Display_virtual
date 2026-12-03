@@ -128,6 +128,7 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                     result = "ERR:${e.message ?: e.javaClass.simpleName}"
                 }
                 val report = result
+                DiagLog.log("Monitor", "createTrustedDisplay ${width}x$height -> $report")
                 runOnUiThread {
                     creating = false
                     if (displayId == -1 && lastSurface === surface) {
@@ -135,9 +136,10 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                             val parts = report.split(":")
                             displayId = parts.getOrNull(1)?.toIntOrNull() ?: -1
                             usingTrustedDisplay = displayId != -1
-                            if (parts.getOrNull(2)?.lowercase() != "0x64b") {
+                            if (parts.getOrNull(2)?.lowercase() != "0x449") {
                                 toast("Monitor dibuat dengan flag terbatas: ${parts.getOrNull(2)}")
                             }
+                            setupFreeformOnDisplay(displayId)
                         } else {
                             toast("Gagal membuat monitor: ${report.removePrefix("ERR:")}")
                             fallbackCreateDisplay(surface)
@@ -166,8 +168,10 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
             virtualDisplay = display
             displayId = display.display.displayId
             usingTrustedDisplay = false
+            DiagLog.log("Monitor", "fallback display publik id=$displayId (Shizuku tidak aktif)")
             toast("Shizuku tidak aktif: monitor mode terbatas, aplikasi mungkin tidak bisa masuk.")
         } catch (e: Exception) {
+            DiagLog.logError("Monitor", "fallback display gagal", e)
             toast("Gagal membuat monitor: ${e.message}")
         }
         creating = false
@@ -257,6 +261,21 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
+    private fun setupFreeformOnDisplay(displayId: Int) {
+        if (displayId == -1) return
+        val commands = listOf(
+            "cmd window set-display-windowing-mode -d $displayId 5",
+            "wm set-display-windowing-mode -d $displayId 5"
+        )
+        listOf(0L, 250L, 750L).forEach { delay ->
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (displayId != -1 && usingTrustedDisplay) {
+                    runShellChain(commands, "FreeformDisplay-$delay")
+                }
+            }, delay)
+        }
+    }
+
     private fun launchDesktop() {
         if (displayId == -1) {
             toast("Monitor belum siap, coba lagi.")
@@ -265,14 +284,49 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
         val intent = Intent(this, MonitorHomeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
-        startActivity(intent, options.toBundle())
+        DiagLog.log("Monitor", "taruh launcher di display $displayId")
+        try {
+            startActivity(intent, options.toBundle())
+        } catch (e: Exception) {
+            DiagLog.logError("Monitor", "gagal taruh launcher", e)
+            runShell(
+                "am start-activity --display $displayId -n ${packageName}/MonitorHomeActivity",
+                silent = false
+            )
+        }
     }
 
     private fun launchOnMonitor(app: AppInfo) {
         if (displayId == -1) return
-        val intent = packageManager.getLaunchIntentForPackage(app.packageName) ?: return
-        val component = intent.component?.flattenToString() ?: return
-        runShell("am start-activity --display $displayId -n $component", silent = false)
+        val intent = packageManager.getLaunchIntentForPackage(app.packageName)
+        if (intent == null) {
+            DiagLog.log("Monitor", "tidak ada launch intent untuk ${app.packageName}")
+            return
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+        try {
+            ActivityOptions::class.java.getMethod(
+                "setLaunchWindowingMode",
+                Int::class.javaPrimitiveType
+            ).invoke(options, 5)
+        } catch (ignored: Throwable) {
+        }
+        options.launchBounds = android.graphics.Rect(0, 0, displayWidth, displayHeight)
+        DiagLog.log("Monitor", "buka ${app.packageName} di display $displayId (freeform)")
+        var started = false
+        try {
+            startActivity(intent, options.toBundle())
+            started = true
+        } catch (e: Exception) {
+            DiagLog.logError("Monitor", "startActivity gagal, coba via shell", e)
+        }
+        if (!started) {
+            val component = intent.component?.flattenToString()
+            if (component != null) {
+                runShell("am start-activity --display $displayId -n $component", silent = false)
+            }
+        }
         drawer.visibility = View.GONE
     }
 
@@ -316,11 +370,34 @@ class MonitorActivity : Activity(), SurfaceHolder.Callback {
                 val error = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
                     .bufferedReader().readText().trim()
                 val exitCode = remote.waitFor()
+                if (exitCode != 0 || error.isNotEmpty()) {
+                    DiagLog.log("Shell", "'$command' exit=$exitCode err=${error.ifEmpty { "-" }}")
+                }
                 if (exitCode != 0 && !silent) {
                     runOnUiThread { toast("Gagal: ${error.ifEmpty { "exit code $exitCode" }}") }
                 }
             } catch (e: Exception) {
+                DiagLog.logError("Shell", "'$command' gagal", e)
                 if (!silent) runOnUiThread { toast("Gagal: ${e.message}") }
+            }
+        }
+    }
+
+    private fun runShellChain(commands: List<String>, tag: String) {
+        shellExecutor.execute {
+            for (command in commands) {
+                try {
+                    val binder = Shizuku.getBinder() ?: return@execute
+                    val service = IShizukuService.Stub.asInterface(binder)
+                    val remote = service.newProcess(arrayOf("sh", "-c", command), null, null)
+                    val error = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
+                        .bufferedReader().readText().trim()
+                    val exitCode = remote.waitFor()
+                    DiagLog.log(tag, "'$command' exit=$exitCode err=${error.ifEmpty { "-" }}")
+                    if (exitCode == 0) return@execute
+                } catch (e: Exception) {
+                    DiagLog.logError(tag, "'$command' gagal", e)
+                }
             }
         }
     }

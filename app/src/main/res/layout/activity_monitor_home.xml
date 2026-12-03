@@ -3,26 +3,42 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:gravity="center"
     android:background="#101216">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/monitor_home_title"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        android:textColor="#8ab4f8" />
-
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:layout_marginStart="32dp"
-        android:layout_marginEnd="32dp"
-        android:gravity="center"
-        android:text="@string/monitor_home_hint"
-        android:textSize="15sp"
-        android:textColor="#cfd4da" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="10dp"
+        android:background="#1b1f26">
 
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/monitor_home_title"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:textColor="#8ab4f8" />
+
+        <Button
+            android:id="@+id/btn_home_close"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_hide" />
+    </LinearLayout>
+
+    <GridView
+        android:id="@+id/monitor_home_apps"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:numColumns="auto_fit"
+        android:columnWidth="96dp"
+        android:stretchMode="columnWidth"
+        android:verticalSpacing="12dp"
+        android:horizontalSpacing="12dp"
+        android:padding="12dp"
+        android:clipToPadding="false" />
 </LinearLayout>

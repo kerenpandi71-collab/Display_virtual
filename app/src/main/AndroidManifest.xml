@@ -52,6 +52,10 @@
             android:exported="false"
             android:excludeFromRecents="true" />
 
+        <activity
+            android:name=".LogActivity"
+            android:exported="false" />
+
         <service
             android:name=".TouchpadOverlayService"
             android:exported="false" />

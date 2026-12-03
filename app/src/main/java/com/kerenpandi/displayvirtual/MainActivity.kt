@@ -72,6 +72,9 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btn_settings).setOnClickListener {
             launchPackage("com.android.settings")
         }
+        findViewById<Button>(R.id.btn_log).setOnClickListener {
+            startActivity(Intent(this, LogActivity::class.java))
+        }
         findViewById<Button>(R.id.btn_refresh).setOnClickListener { refresh() }
 
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -181,7 +184,10 @@ class MainActivity : Activity() {
             try {
                 val command =
                     "settings put global force_desktop_mode_on_external_displays 1" +
-                        " && settings put global force_freeform_window_management 1"
+                        " && settings put global force_freeform_window_management 1" +
+                        " && settings put global enable_freeform_support 1" +
+                        " && settings put global force_resizable_activities 1"
+                DiagLog.log("Enable", "terapkan pengaturan freeform via Shizuku")
                 shizukuShell(command)
                 runOnUiThread { askReboot() }
             } catch (e: Exception) {
