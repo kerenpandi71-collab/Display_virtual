@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.IBinder
@@ -382,20 +383,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val service = remote ?: return false
         if (displayId < 0 || preview.width <= 0 || preview.height <= 0) return false
         val config = readConfig()
-        val x = event.x * config[0] / preview.width
-        val y = event.y * config[1] / preview.height
-        val action = when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> MotionEvent.ACTION_DOWN
-            MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
-            MotionEvent.ACTION_UP -> MotionEvent.ACTION_UP
-            MotionEvent.ACTION_CANCEL -> MotionEvent.ACTION_CANCEL
-            else -> return true
+        val transformed = MotionEvent.obtain(event)
+        return try {
+            val matrix = Matrix().apply {
+                setScale(config[0].toFloat() / preview.width,
+                    config[1].toFloat() / preview.height)
+            }
+            transformed.transform(matrix)
+            service.injectTouch(transformed)
+            true
+        } catch (e: Throwable) {
+            appendDiagnostic("Touch forwarding failed: ${e.message}")
+            true
+        } finally {
+            transformed.recycle()
         }
-        try {
-            service.injectTouch(action, x, y, event.downTime, SystemClock.uptimeMillis())
-        } catch (_: Throwable) {
-        }
-        return true
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
