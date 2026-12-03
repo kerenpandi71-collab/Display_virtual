@@ -16,6 +16,7 @@ import java.lang.reflect.Method;
 public final class DisplayUserService extends IDisplayService.Stub {
     private final Context context;
     private final DisplayManager displayManager;
+    private final String identityStatus;
     private VirtualDisplay virtualDisplay;
     private String status = "Service ready";
     private int width;
@@ -25,7 +26,23 @@ public final class DisplayUserService extends IDisplayService.Stub {
 
     public DisplayUserService(Context context) {
         this.context = context;
-        this.displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        DisplayManager manager = null;
+        String identity;
+        try {
+            // Shizuku UserService runs as shell UID (2000). The incoming app Context
+            // carries the app package name, which Android 15 rejects for UID 2000.
+            // Use the installed shell package context so opPackageName matches UID 2000.
+            Context shellContext = context.createPackageContext(
+                    "com.android.shell", Context.CONTEXT_RESTRICTED);
+            manager = (DisplayManager) shellContext.getSystemService(Context.DISPLAY_SERVICE);
+            identity = "callerUid=" + android.os.Process.myUid()
+                    + ", opPackage=" + shellContext.getOpPackageName();
+        } catch (Throwable error) {
+            identity = "shellContext unavailable: " + error;
+        }
+        this.displayManager = manager;
+        this.identityStatus = identity;
+        this.status = "Service ready | " + identity;
     }
 
     @Override
@@ -40,6 +57,10 @@ public final class DisplayUserService extends IDisplayService.Stub {
         }
 
         try {
+            if (displayManager == null) {
+                status = "DisplayManager unavailable; " + identityStatus;
+                return -1;
+            }
             if (virtualDisplay != null) {
                 if (this.width == width && this.height == height && this.density == densityDpi) {
                     virtualDisplay.setSurface(surface);
@@ -90,7 +111,8 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 }
             }
             status = "All PUBLIC display flag combinations rejected: "
-                    + (lastFailure == null ? "unknown error" : lastFailure.toString());
+                    + (lastFailure == null ? "unknown error" : lastFailure.toString())
+                    + " | " + identityStatus;
             return -1;
         } catch (SecurityException e) {
             status = "Permission denied creating PUBLIC virtual display: " + e;
@@ -167,7 +189,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
     @Override
     public synchronized String getStatus() {
         return status + " | uid=" + android.os.Process.myUid()
-                + " | api=" + Build.VERSION.SDK_INT;
+                + " | api=" + Build.VERSION.SDK_INT + " | " + identityStatus;
     }
 
     @Override
