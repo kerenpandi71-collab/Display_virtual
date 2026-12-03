@@ -355,14 +355,14 @@ public final class DisplayUserService extends IDisplayService.Stub {
             return;
         }
         try {
-            // Android's am start parser on this build does not accept
-            // --activity-new-task. The shell start command already creates a
-            // launch task; keep only supported display/action/category/component args.
+            // Do not pin a vendor launcher or AOSP Launcher3 component.
+            // Let PackageManager resolve the device's configured SECONDARY_HOME
+            // handler for this display, so Infinity X and other launchers are
+            // not silently forced by this app.
             String command = "am start --display " + displayId
                     + " -a android.intent.action.MAIN"
-                    + " -c android.intent.category.SECONDARY_HOME"
-                    + " -n com.android.launcher3/com.android.launcher3.secondarydisplay.SecondaryDisplayLauncher";
-            status = "Secondary Home: " + runShell(command);
+                    + " -c android.intent.category.SECONDARY_HOME";
+            status = "Secondary Home auto-resolve: " + runShell(command);
         } catch (Throwable e) {
             status = "Secondary Home launch failed: " + describe(e);
         }
