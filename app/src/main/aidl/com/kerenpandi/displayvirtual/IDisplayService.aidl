@@ -1,9 +1,10 @@
 package com.kerenpandi.displayvirtual;
 
+import android.view.Surface;
 import android.view.SurfaceControl;
 
 interface IDisplayService {
-    int createDisplay(in SurfaceControl hostControl, int width, int height, int densityDpi, int hostWidth, int hostHeight);
+    int createDisplay(in Surface hostSurface, in SurfaceControl hostControl, int width, int height, int densityDpi, int hostWidth, int hostHeight);
     void detachSurface();
     void launchSecondaryHome();
     void releaseDisplay();
