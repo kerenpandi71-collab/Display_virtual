@@ -124,6 +124,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         secondRow.addView(actionButton("STOP DISPLAY") { stopDisplay() }, buttonParams())
         secondRow.addView(actionButton("REFRESH") { refreshStatus() }, buttonParams())
+        secondRow.addView(actionButton("ACCESSIBILITY") { openAccessibilitySettings() }, buttonParams())
         root.addView(secondRow)
 
         preview = SurfaceView(this).apply {
@@ -182,7 +183,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         ))
 
         val note = TextView(this).apply {
-            text = "Preview virtual display tampil di area hitam ini. Launcher secondary dijalankan setelah display berhasil dibuat."
+            text = "SurfaceView menampilkan compositor mirror dari overlay display. Aktifkan Accessibility untuk diagnostik perubahan jendela."
             textSize = 10f
             setTextColor(Color.GRAY)
         }
@@ -298,27 +299,30 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus("UserService belum terhubung.")
             return
         }
-        if (!surfaceReady || !preview.holder.surface.isValid) {
+        if (!surfaceReady || !preview.holder.surface.isValid || preview.width <= 0 || preview.height <= 0) {
             setStatus("SurfaceView belum siap.")
             return
         }
         try {
             val config = readConfig()
-            val frame = preview.holder.surfaceFrame
-            if (frame.width() != config[0] || frame.height() != config[1]) {
-                pendingStart = true
-                preview.holder.setFixedSize(config[0], config[1])
-                setStatus("Menyiapkan buffer SurfaceView ${config[0]}x${config[1]}...")
-                return
-            }
-            displayId = service.createDisplay(preview.holder.surface, config[0], config[1], config[2])
+            val hostControl = SurfaceView::class.java
+                .getMethod("getSurfaceControl")
+                .invoke(preview) as android.view.SurfaceControl
+            displayId = service.createDisplay(
+                hostControl,
+                config[0],
+                config[1],
+                config[2],
+                preview.width,
+                preview.height
+            )
             setStatus(service.status)
             if (displayId >= 0) {
                 pendingStart = false
-                Toast.makeText(this, "Virtual display ID $displayId aktif", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Overlay mirror ID $displayId aktif", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Throwable) {
-            setStatus("Create display gagal: ${e.message}")
+            setStatus("Create mirror gagal: ${e.message}")
         }
     }
 
@@ -332,6 +336,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus(service.status)
         } catch (e: Throwable) {
             setStatus("Gagal membuka Secondary Home: ${e.message}")
+        }
+    }
+
+    private fun openAccessibilitySettings() {
+        appendDiagnostic("Opening Android Accessibility settings")
+        try {
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: Throwable) {
+            setStatus("Tidak bisa membuka Accessibility settings: ${e.message}")
         }
     }
 
@@ -386,12 +399,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        val target = readConfig()
-        if (holder.surface.isValid && width == target[0] && height == target[1]) {
-            if ((pendingStart || displayId >= 0) && remote != null) createVirtualDisplay()
-        } else if (pendingStart) {
-            setStatus("Menunggu buffer SurfaceView sesuai resolusi target...")
-        }
+        appendDiagnostic("SurfaceView changed: ${width}x${height}, valid=${holder.surface.isValid}")
+        if (surfaceReady && pendingStart && remote != null) createVirtualDisplay()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
