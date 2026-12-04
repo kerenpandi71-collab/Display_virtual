@@ -180,7 +180,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         root.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "SurfaceView • Shizuku • Secondary Home"
+            text = "SurfaceView • Shizuku • Launcher independen"
             textSize = 12f
             setTextColor(Color.LTGRAY)
         }
@@ -198,7 +198,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actionRow.addView(actionButton("CONNECT") { connectShizuku() }, buttonParams())
         actionRow.addView(actionButton("CREATE") { startDisplayFlow() }, buttonParams())
-        actionRow.addView(actionButton("OPEN HOME") { launchSecondaryHome() }, buttonParams())
+        actionRow.addView(actionButton("NO LAUNCHER") { setStatus("Launcher eksternal dinonaktifkan. Display siap digunakan tanpa Infinity X.") }, buttonParams())
         root.addView(actionRow)
 
         val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -427,12 +427,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 pendingStart = false
                 appendDiagnostic("Mirror pipeline attached; source overlay display ID=$displayId")
                 if (previousDisplayId < 0) {
-                    service.launchSecondaryHome()
-                    appendDiagnostic("Secondary Home: ${service.status}")
+                    appendDiagnostic("Secondary launcher intentionally disabled; no vendor HOME app will be started")
                 } else {
                     appendDiagnostic("Mirror surface restored for existing display ID=$displayId")
                 }
-                setStatus(service.status)
+                setStatus("Display $displayId aktif tanpa launcher vendor")
                 Toast.makeText(this, "Display $displayId berhasil dibuat dan dimirror", Toast.LENGTH_SHORT).show()
             } else {
                 mirrorAttached = false
