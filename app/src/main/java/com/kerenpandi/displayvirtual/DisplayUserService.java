@@ -78,7 +78,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
     @Override
     public synchronized int createDisplay(Surface hostSurface, SurfaceControl hostControl,
                                            int width, int height, int densityDpi,
-                                           int hostWidth, int hostHeight) {
+                                           int hostWidth, int hostHeight, String launcherComponent) {
         if (hostSurface == null || !hostSurface.isValid() || hostControl == null
                 || width < 320 || height < 320 || densityDpi < 120
                 || hostWidth < 1 || hostHeight < 1) {
@@ -136,6 +136,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
             this.density = densityDpi;
             attachMirror(hostSurface, hostControl, hostWidth, hostHeight);
             status = "Overlay source ID " + displayId + " mirrored to SurfaceView";
+            launchSelectedLauncher(launcherComponent);
             return displayId;
         } catch (Throwable e) {
             status = "Display creation/mirror failed: " + describe(e) + " | " + identityStatus;
@@ -348,84 +349,30 @@ public final class DisplayUserService extends IDisplayService.Stub {
         status = "SurfaceView mirror detached; overlay display retained";
     }
 
-    @Override
-    public synchronized void launchSecondaryHome() {
-        if (displayId < 0 || displayManager == null
-                || displayManager.getDisplay(displayId) == null) {
-            status = "Create overlay display first";
+    private void launchSelectedLauncher(String component) {
+        if (component == null || !component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")) {
+            status = "Display created, but selected launcher component is invalid";
+            return;
+        }
+        String packageName = component.substring(0, component.indexOf('/'))
+                .toLowerCase(java.util.Locale.ROOT);
+        if (packageName.contains("infinity")) {
+            status = "Display created, but Infinity X is blocked by launcher policy";
             return;
         }
         try {
-            // Resolve installed secondary-home handlers, but never select Infinity X.
-            String secondary = runShell("cmd package query-activities --brief --user 0"
-                    + " -a android.intent.action.MAIN"
-                    + " -c android.intent.category.SECONDARY_HOME");
-            String home = runShell("cmd package query-activities --brief --user 0"
-                    + " -a android.intent.action.MAIN"
-                    + " -c android.intent.category.HOME");
-            java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
-            collectLauncherComponents(secondary, candidates);
-            collectLauncherComponents(home, candidates);
-
-            String selected = null;
-            int selectedScore = Integer.MAX_VALUE;
-            for (String component : candidates) {
-                String packageName = component.substring(0, component.indexOf('/'))
-                        .toLowerCase(java.util.Locale.ROOT);
-                if (packageName.contains("infinity")) continue;
-                int score = launcherPreferenceScore(packageName);
-                if (score < selectedScore) {
-                    selected = component;
-                    selectedScore = score;
-                }
-            }
-            if (selected == null) {
-                status = "No compatible launcher found (Infinity X excluded); install/enable another launcher";
-                return;
-            }
-
-            String result = runShell("am start --display " + displayId
-                    + " -n '" + selected.replace("'", "") + "'");
-            if (result.toLowerCase(java.util.Locale.ROOT).contains("error")
-                    || result.toLowerCase(java.util.Locale.ROOT).contains("exception")) {
-                status = "Launcher " + selected + " failed: " + result;
+            String result = runShell("am start --display " + displayId + " -n '"
+                    + component.replace("'", "") + "'");
+            String lower = result.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("error") || lower.contains("exception")) {
+                status = "Display mirrored, launcher failed: " + component + " | " + result;
             } else {
-                status = "Secondary launcher started: " + selected
-                        + " (Infinity X excluded) | " + result;
+                status = "Workspace ready | displayId=" + displayId
+                        + " | launcher=" + component + " | " + result;
             }
         } catch (Throwable error) {
-            status = "Secondary launcher start failed: " + describe(error);
+            status = "Display mirrored, launcher start failed: " + describe(error);
         }
-    }
-
-    private static void collectLauncherComponents(String output,
-                                                   java.util.Set<String> destination) {
-        if (output == null) return;
-        for (String raw : output.split("\\r?\\n")) {
-            String line = raw.trim();
-            int brace = line.indexOf('{');
-            if (brace >= 0 && line.endsWith("}")) {
-                line = line.substring(brace + 1, line.length() - 1).trim();
-            }
-            if (line.contains(" ")) line = line.substring(line.lastIndexOf(' ') + 1);
-            if (line.startsWith("ComponentInfo{")) {
-                line = line.substring("ComponentInfo{".length());
-                if (line.endsWith("}")) line = line.substring(0, line.length() - 1);
-            }
-            if (line.contains("/") && !line.startsWith("No activities")) {
-                destination.add(line);
-            }
-        }
-    }
-
-    private static int launcherPreferenceScore(String packageName) {
-        if (packageName.equals("com.android.launcher3")
-                || packageName.endsWith(".launcher3")) return 0;
-        if (packageName.equals("org.lineageos.trebuchet")) return 1;
-        if (packageName.equals("com.google.android.apps.nexuslauncher")) return 2;
-        if (packageName.equals("com.teslacoilsw.launcher")) return 3;
-        if (packageName.equals("com.microsoft.launcher")) return 4;
-        return 10;
     }
 
     @Override
@@ -476,73 +423,6 @@ public final class DisplayUserService extends IDisplayService.Stub {
             // Keep the session identity so STOP can be retried instead of
             // falsely reporting success while the floating display remains.
             status = "STOP cleanup incomplete for display " + stoppedDisplayId + ": " + describe(e);
-        }
-    }
-
-    private int readSettingInt(String namespace, String key, int fallback) {
-        try {
-            String value = runShell("settings get " + namespace + " " + key);
-            return Integer.parseInt(value.trim());
-        } catch (Throwable ignored) {
-            return fallback;
-        }
-    }
-
-    @Override
-    public synchronized String getQuickSettingsState() {
-        int wifi = readSettingInt("global", "wifi_on", 0);
-        int bluetooth = readSettingInt("global", "bluetooth_on", 0);
-        int airplane = readSettingInt("global", "airplane_mode_on", 0);
-        int dnd = readSettingInt("global", "zen_mode", 0) == 0 ? 0 : 1;
-        int saver = readSettingInt("global", "low_power", 0);
-        int brightness = readSettingInt("system", "screen_brightness", 128);
-        return "wifi=" + wifi + ";bluetooth=" + bluetooth + ";airplane=" + airplane
-                + ";dnd=" + dnd + ";saver=" + saver + ";brightness=" + brightness;
-    }
-
-    @Override
-    public synchronized boolean setQuickSetting(String key, boolean enabled) {
-        try {
-            String command;
-            switch (key) {
-                case "wifi":
-                    command = "cmd wifi set-wifi-enabled " + (enabled ? "enabled" : "disabled");
-                    break;
-                case "bluetooth":
-                    command = "cmd bluetooth_manager " + (enabled ? "enable" : "disable");
-                    break;
-                case "airplane":
-                    command = "cmd connectivity airplane-mode " + (enabled ? "enable" : "disable");
-                    break;
-                case "dnd":
-                    command = "cmd notification set_dnd " + (enabled ? "priority" : "off");
-                    break;
-                case "saver":
-                    command = "cmd power set-mode " + (enabled ? "1" : "0");
-                    break;
-                default:
-                    status = "Unknown Quick Settings key: " + key;
-                    return false;
-            }
-            runShell(command);
-            status = "Quick Setting updated: " + key + "=" + enabled;
-            return true;
-        } catch (Throwable error) {
-            status = "Quick Setting failed (" + key + "): " + describe(error);
-            return false;
-        }
-    }
-
-    @Override
-    public synchronized boolean setBrightness(int value) {
-        int clamped = Math.max(1, Math.min(255, value));
-        try {
-            runShell("settings put system screen_brightness " + clamped);
-            status = "Brightness set to " + clamped;
-            return true;
-        } catch (Throwable error) {
-            status = "Brightness update failed: " + describe(error);
-            return false;
         }
     }
 
