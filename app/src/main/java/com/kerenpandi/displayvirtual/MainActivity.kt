@@ -255,26 +255,65 @@ class MainActivity : Activity() {
     private fun discoverLaunchers() {
         val found = LinkedHashMap<String, LauncherOption>()
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_SECONDARY_HOME)
+
         val results: List<ResolveInfo> = try {
-            packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            // Do not use MATCH_DEFAULT_ONLY: SECONDARY_HOME filters are not
+            // required to declare CATEGORY_DEFAULT.
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                packageManager.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(intent, 0)
+            }
         } catch (error: Throwable) {
-            appendDiagnostic("SECONDARY_HOME query failed: " + error.message)
+            appendDiagnostic("SECONDARY_HOME query failed: " + error.javaClass.simpleName +
+                ": " + error.message)
             emptyList()
         }
 
         for (resolve in results) {
             val info = resolve.activityInfo ?: continue
             val pkg = info.packageName ?: continue
-            val label = try { resolve.loadLabel(packageManager).toString() }
-                catch (_: Throwable) { pkg }
-            // Infinity-X is intentionally excluded even when it reuses the
-            // standard Launcher3 package name.
-            if (pkg.equals(packageName, true) ||
-                pkg.contains("infinity", true) ||
-                label.contains("infinity", true)) continue
+            val activityName = info.name ?: continue
+            val component = ComponentName(pkg, activityName).flattenToString()
 
-            val component = ComponentName(pkg, info.name).flattenToString()
-            found[component] = LauncherOption(label, pkg, component, true)
+            // Verify the returned activity's own intent filter, not just its
+            // package or display label.
+            val hasSecondaryHome = resolve.filter?.hasCategory(
+                Intent.CATEGORY_SECONDARY_HOME
+            ) == true
+            if (!hasSecondaryHome) {
+                appendDiagnostic("Rejected (no SECONDARY_HOME filter): " + component)
+                continue
+            }
+
+            val appLabel = try { info.applicationInfo.loadLabel(packageManager).toString() }
+                catch (_: Throwable) { pkg }
+            val activityLabel = try { resolve.loadLabel(packageManager).toString() }
+                catch (_: Throwable) { appLabel }
+            val combinedLabel = (appLabel + " " + activityLabel).lowercase(Locale.ROOT)
+            val packageLower = pkg.lowercase(Locale.ROOT)
+
+            // The device's Infinity-X build reuses the AOSP Launcher3 package ID.
+            // Exclude it by the resolved application/activity branding as well.
+            val isInfinityX = combinedLabel.contains("infinity-x") ||
+                combinedLabel.contains("infinity x") ||
+                combinedLabel.contains("infinity") ||
+                packageLower.contains("infinity")
+            if (pkg.equals(packageName, true) || isInfinityX) {
+                appendDiagnostic("Rejected launcher: " + component +
+                    " | appLabel=" + appLabel + " | activityLabel=" + activityLabel)
+                continue
+            }
+
+            val displayLabel = if (activityLabel.isNotBlank() &&
+                !activityLabel.equals(appLabel, true)) activityLabel else appLabel
+            found[component] = LauncherOption(displayLabel, pkg, component, true)
+            appendDiagnostic("Accepted SECONDARY_HOME: " + component +
+                " | appLabel=" + appLabel + " | activityLabel=" + activityLabel)
         }
 
         launchers.clear()
@@ -283,10 +322,14 @@ class MainActivity : Activity() {
             it.component == selectedLauncher?.component
         }
         renderLauncherList()
-        appendDiagnostic("SECONDARY_HOME discovery complete: " + launchers.size + " launcher(s)")
+        appendDiagnostic("SECONDARY_HOME scan complete: " + launchers.size +
+            " eligible launcher(s) from " + results.size + " resolved activity(ies)")
         updateCreateButton()
         if (launchers.isEmpty()) {
-            setStatus("Tidak ada SECONDARY_HOME selain Infinity-X. Pasang launcher yang mendukung secondary display.")
+            setStatus("Tidak ditemukan launcher SECONDARY_HOME yang valid selain Infinity-X.")
+        } else {
+            setStatus(launchers.size.toString() +
+                " launcher SECONDARY_HOME valid ditemukan. Pilih satu untuk workspace.")
         }
     }
 
