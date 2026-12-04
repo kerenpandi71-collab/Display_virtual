@@ -354,12 +354,6 @@ public final class DisplayUserService extends IDisplayService.Stub {
             status = "Display created, but selected launcher component is invalid";
             return;
         }
-        String packageName = component.substring(0, component.indexOf('/'))
-                .toLowerCase(java.util.Locale.ROOT);
-        if (packageName.contains("infinity")) {
-            status = "Display created, but Infinity X is blocked by launcher policy";
-            return;
-        }
         try {
             String result = runShell("am start --display " + displayId + " -n '"
                     + component.replace("'", "") + "'");
