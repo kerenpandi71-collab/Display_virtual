@@ -4,20 +4,21 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.IBinder
-import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceControl
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -27,19 +28,22 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
-import java.util.concurrent.Executors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-class MainActivity : Activity(), SurfaceHolder.Callback {
-    private lateinit var preview: SurfaceView
+class MainActivity : Activity() {
     private lateinit var statusView: TextView
+    private lateinit var launcherList: LinearLayout
+    private lateinit var createButton: Button
     private lateinit var widthInput: EditText
     private lateinit var heightInput: EditText
     private lateinit var densityInput: EditText
     private lateinit var logView: TextView
-    private val diagnosticLog = StringBuilder()
-    private val quickSettingsExecutor = Executors.newSingleThreadExecutor()
 
-    private var surfaceReady = false
+    private val diagnosticLog = StringBuilder()
+    private val launchers = mutableListOf<LauncherOption>()
+    private var selectedLauncher: LauncherOption? = null
     private var pendingStart = false
     private var displayId = -1
     private var remote: IDisplayService? = null
@@ -53,6 +57,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var mirrorAttachInProgress = false
     @Volatile private var mirrorAttached = false
 
+    private data class LauncherOption(
+        val label: String,
+        val packageName: String,
+        val component: String,
+        val secondaryHome: Boolean
+    )
+
     private val accessibilityHostCallback = object : DisplayAccessibilityService.HostCallback {
         override fun onSurfaceChanged(surface: Surface, control: SurfaceControl, width: Int, height: Int) {
             mirrorHostSurface = surface
@@ -60,8 +71,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mirrorHostWidth = width
             mirrorHostHeight = height
             updateTouchTransform()
-            appendDiagnostic("Fullscreen accessibility SurfaceView ready: ${width}x${height}")
-            if (remote != null && (pendingStart || displayId >= 0)) createVirtualDisplay()
+            appendDiagnostic("Fullscreen mirror host ready: " + width + "x" + height)
+            if (remote != null && pendingStart) createVirtualDisplay()
         }
 
         override fun onSurfaceUnavailable() {
@@ -72,7 +83,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             touchTransformReady = false
             mirrorAttached = false
             try { remote?.detachSurface() } catch (_: Throwable) {}
-            appendDiagnostic("Fullscreen accessibility SurfaceView unavailable; mirror will reattach when Surface returns")
+            appendDiagnostic("Mirror host surface unavailable")
         }
 
         override fun onTouch(event: MotionEvent) {
@@ -82,49 +93,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         override fun onStopRequested() {
             stopDisplay()
         }
-
-        override fun onQuickSettingsRequested() {
-            refreshQuickSettings()
-        }
-
-        override fun onQuickSettingChanged(key: String, enabled: Boolean) {
-            quickSettingsExecutor.execute {
-                try {
-                    val service = remote ?: return@execute
-                    val success = service.setQuickSetting(key, enabled)
-                    val state = service.quickSettingsState
-                    runOnUiThread {
-                        DisplayAccessibilityService.updateQuickSettings(state)
-                        appendDiagnostic("Quick Setting $key=$enabled success=$success")
-                    }
-                } catch (error: Throwable) {
-                    runOnUiThread { appendDiagnostic("Quick Setting $key failed: " + error.message) }
-                }
-            }
-        }
-
-        override fun onBrightnessChanged(value: Int) {
-            quickSettingsExecutor.execute {
-                try {
-                    val service = remote ?: return@execute
-                    val success = service.setBrightness(value)
-                    val state = service.quickSettingsState
-                    runOnUiThread {
-                        DisplayAccessibilityService.updateQuickSettings(state)
-                        appendDiagnostic("Brightness=$value success=$success")
-                    }
-                } catch (error: Throwable) {
-                    runOnUiThread { appendDiagnostic("Brightness update failed: " + error.message) }
-                }
-            }
-        }
     }
 
     private val serviceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(packageName, DisplayUserService::class.java.name))
             .processNameSuffix("display")
             .debuggable(BuildConfig.DEBUG)
-            .version(2)
+            .version(3)
             .daemon(false)
     }
 
@@ -132,7 +107,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             remote = IDisplayService.Stub.asInterface(binder)
             binding = false
-            setStatus("Shizuku UserService connected. UID service aktif.")
+            setStatus("Shizuku terhubung. Siap membuat workspace.")
             if (pendingStart) showAccessibilityMirrorHost()
         }
 
@@ -140,15 +115,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             remote = null
             binding = false
             displayId = -1
+            mirrorAttached = false
             setStatus("UserService terputus. Periksa Shizuku.")
         }
     }
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == REQUEST_CODE) {
-            if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                bindDisplayService()
-            } else {
+            if (grantResult == PackageManager.PERMISSION_GRANTED) bindDisplayService()
+            else {
                 pendingStart = false
                 setStatus("Izin Shizuku ditolak.")
             }
@@ -158,173 +133,312 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.statusBarColor = Color.rgb(16, 20, 24)
-        window.navigationBarColor = Color.rgb(16, 20, 24)
+        window.statusBarColor = Color.rgb(11, 16, 22)
+        window.navigationBarColor = Color.rgb(11, 16, 22)
+        window.decorView.systemUiVisibility = 0
         Shizuku.addRequestPermissionResultListener(permissionListener)
         buildUi()
+        discoverLaunchers()
     }
 
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(16, 20, 24))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(Color.rgb(11, 16, 22))
+            setPadding(dp(18), dp(14), dp(18), dp(12))
         }
 
-        val title = TextView(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(4), dp(2), dp(14))
+        }
+        header.addView(TextView(this).apply {
             text = "DISPLAY VIRTUAL"
-            textSize = 20f
+            textSize = 25f
+            letterSpacing = 0.035f
             setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        root.addView(title)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        })
+        header.addView(TextView(this).apply {
+            text = "VIRTUAL WORKSPACE  •  SHIZUKU"
+            textSize = 11f
+            letterSpacing = 0.08f
+            setTextColor(0xFFB8C6D2.toInt())
+        })
+        root.addView(header)
 
-        val subtitle = TextView(this).apply {
-            text = "SurfaceView • Shizuku • Launcher independen"
-            textSize = 12f
-            setTextColor(Color.LTGRAY)
-        }
-        root.addView(subtitle)
+        val connectRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        connectRow.addView(glassButton("CONNECT SHIZUKU") { connectShizuku() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+        connectRow.addView(glassButton("ACCESSIBILITY") { openAccessibilitySettings() },
+            LinearLayout.LayoutParams(0, dp(48), 1f))
+        root.addView(connectRow)
 
+        val configCard = glassCard()
+        configCard.addView(sectionTitle("DISPLAY CONFIGURATION"))
         val configRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        widthInput = numberField("720")
-        heightInput = numberField("1551")
-        densityInput = numberField("240")
-        configRow.addView(widthInput, weightedParams())
-        configRow.addView(heightInput, weightedParams())
-        configRow.addView(densityInput, weightedParams())
-        root.addView(configRow)
+        widthInput = numberField("720", "WIDTH")
+        heightInput = numberField("1551", "HEIGHT")
+        densityInput = numberField("240", "DPI")
+        configRow.addView(widthInput, fieldParams())
+        configRow.addView(heightInput, fieldParams())
+        configRow.addView(densityInput, fieldParams())
+        configCard.addView(configRow)
+        root.addView(configCard, cardParams())
 
-        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actionRow.addView(actionButton("CONNECT") { connectShizuku() }, buttonParams())
-        actionRow.addView(actionButton("CREATE") { startDisplayFlow() }, buttonParams())
-        actionRow.addView(actionButton("OPEN ALT HOME") { launchSecondaryHome() }, buttonParams())
-        root.addView(actionRow)
-
-        val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        secondRow.addView(actionButton("STOP DISPLAY") { stopDisplay() }, buttonParams())
-        secondRow.addView(actionButton("REFRESH") { refreshStatus() }, buttonParams())
-        secondRow.addView(actionButton("ACCESSIBILITY") { openAccessibilitySettings() }, buttonParams())
-        root.addView(secondRow)
-
-        preview = SurfaceView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            holder.addCallback(this@MainActivity)
-            isFocusable = true
-            isFocusableInTouchMode = true
-            setOnTouchListener { _, event -> forwardTouch(event, preview.width, preview.height) }
+        val launcherCard = glassCard()
+        val launcherHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(preview, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ).apply {
-            topMargin = dp(8)
+        launcherHeader.addView(sectionTitle("CHOOSE WORKSPACE LAUNCHER"),
+            LinearLayout.LayoutParams(0, dp(32), 1f))
+        launcherHeader.addView(textAction("REFRESH") { discoverLaunchers() })
+        launcherCard.addView(launcherHeader)
+        launcherCard.addView(TextView(this).apply {
+            text = "Pilih launcher sebelum membuat display. Infinity X tidak ditampilkan."
+            textSize = 11f
+            setTextColor(0xFFB5C2CC.toInt())
+            setPadding(0, 0, 0, dp(8))
+        })
+        launcherList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        launcherCard.addView(launcherList)
+        root.addView(launcherCard, cardParams())
+
+        createButton = glassButton("CREATE VIRTUAL WORKSPACE") { startDisplayFlow() }
+        createButton.isEnabled = false
+        root.addView(createButton, LinearLayout.LayoutParams(-1, dp(54)).apply {
+            topMargin = dp(2)
             bottomMargin = dp(8)
         })
 
         statusView = TextView(this).apply {
-            text = "Status: menunggu koneksi Shizuku"
+            text = "Status: pilih launcher, lalu hubungkan Shizuku."
             textSize = 12f
-            setTextColor(Color.rgb(128, 203, 196))
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setTextColor(0xFF9ADBD3.toInt())
+            setPadding(dp(4), dp(6), dp(4), dp(8))
         }
         root.addView(statusView)
 
+        val logCard = glassCard()
         val logHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val logTitle = TextView(this).apply {
-            text = "DIAGNOSTIC LOG"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        logHeader.addView(logTitle, LinearLayout.LayoutParams(0, dp(36), 1f))
-        logHeader.addView(actionButton("COPY LOG") { copyDiagnosticLog() },
-            LinearLayout.LayoutParams(dp(104), dp(36)))
-        logHeader.addView(actionButton("CLEAR LOG") { clearDiagnosticLog() },
-            LinearLayout.LayoutParams(dp(104), dp(36)))
-        root.addView(logHeader)
-
+        logHeader.addView(sectionTitle("DIAGNOSTIC LOG"),
+            LinearLayout.LayoutParams(0, dp(34), 1f))
+        logHeader.addView(textAction("COPY") { copyDiagnosticLog() })
+        logHeader.addView(textAction("CLEAR") { clearDiagnosticLog() })
+        logCard.addView(logHeader)
         val logScroll = ScrollView(this).apply {
             isFillViewport = false
-            setBackgroundColor(Color.rgb(8, 11, 14))
+            background = roundedBackground(0x99060A10.toInt(), 0x33FFFFFF, 14)
         }
         logView = TextView(this).apply {
             text = "Belum ada log."
             textSize = 10f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.rgb(176, 210, 205))
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setTextColor(0xFFB7D5D0.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         logScroll.addView(logView)
-        root.addView(logScroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(116)
-        ))
-
-        val note = TextView(this).apply {
-            text = "Sesi aktif memakai fullscreen Accessibility SurfaceView sebagai host mirror. Sentuhan diteruskan ke display sumber."
-            textSize = 10f
-            setTextColor(Color.GRAY)
-        }
-        root.addView(note)
+        logCard.addView(logScroll, LinearLayout.LayoutParams(-1, dp(116)))
+        root.addView(logCard, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = dp(2)
+        })
 
         setContentView(root)
-        appendDiagnostic("Display Virtual started | Android API " + android.os.Build.VERSION.SDK_INT
-            + " | device=" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+        appendDiagnostic("Display Virtual workspace selector ready | Android API " +
+            android.os.Build.VERSION.SDK_INT + " | " + android.os.Build.MODEL)
     }
 
-    private fun numberField(value: String): EditText = EditText(this).apply {
-        setText(value)
-        textSize = 14f
-        setTextColor(Color.WHITE)
-        setHintTextColor(Color.GRAY)
-        inputType = InputType.TYPE_CLASS_NUMBER
-        setSingleLine(true)
-        setPadding(dp(8), 0, dp(8), 0)
-        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.DKGRAY)
+    private fun discoverLaunchers() {
+        val found = LinkedHashMap<String, LauncherOption>()
+        fun query(category: String, secondary: Boolean) {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+            val results: List<ResolveInfo> = try {
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            } catch (error: Throwable) {
+                appendDiagnostic("Launcher query failed for " + category + ": " + error.message)
+                emptyList()
+            }
+            for (resolve in results) {
+                val info = resolve.activityInfo ?: continue
+                val pkg = info.packageName ?: continue
+                if (pkg.equals(packageName, true) || pkg.contains("infinity", true)) continue
+                val component = ComponentName(pkg, info.name).flattenToString()
+                val label = try { resolve.loadLabel(packageManager).toString() }
+                    catch (_: Throwable) { pkg }
+                val option = LauncherOption(label, pkg, component, secondary)
+                val existing = found[component]
+                if (existing == null || secondary) found[component] = option
+            }
+        }
+        query(Intent.CATEGORY_SECONDARY_HOME, true)
+        query(Intent.CATEGORY_HOME, false)
+
+        launchers.clear()
+        launchers.addAll(found.values.sortedWith(
+            compareByDescending<LauncherOption> { it.secondaryHome }
+                .thenBy { it.label.lowercase(Locale.ROOT) }
+        ))
+        selectedLauncher = launchers.firstOrNull { it.component == selectedLauncher?.component }
+        renderLauncherList()
+        appendDiagnostic("Launcher discovery complete: " + launchers.size + " candidate(s)")
+        updateCreateButton()
     }
 
-    private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
+    private fun renderLauncherList() {
+        launcherList.removeAllViews()
+        if (launchers.isEmpty()) {
+            launcherList.addView(TextView(this).apply {
+                text = "Tidak ada launcher HOME yang tersedia. Pasang atau aktifkan launcher lain."
+                textSize = 12f
+                setTextColor(0xFFFFC4A8.toInt())
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+            })
+            return
+        }
+        launchers.forEach { option ->
+            val selected = option.component == selectedLauncher?.component
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                background = roundedBackground(
+                    if (selected) 0x443EC8B8 else 0x1FFFFFFF,
+                    if (selected) 0xAA7FE5D7.toInt() else 0x33FFFFFF,
+                    16
+                )
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    selectedLauncher = option
+                    renderLauncherList()
+                    updateCreateButton()
+                    appendDiagnostic("Selected launcher: " + option.component)
+                }
+            }
+            val mark = TextView(this).apply {
+                text = if (selected) "●" else "○"
+                textSize = 19f
+                setTextColor(if (selected) 0xFF8FE7D8.toInt() else 0xFFB7C2CC.toInt())
+                gravity = Gravity.CENTER
+            }
+            row.addView(mark, LinearLayout.LayoutParams(dp(30), dp(38)))
+            val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            details.addView(TextView(this).apply {
+                text = option.label
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            details.addView(TextView(this).apply {
+                text = if (option.secondaryHome) "SECONDARY HOME  •  " + option.packageName
+                    else "HOME FALLBACK  •  " + option.packageName
+                textSize = 9f
+                setTextColor(0xFFB4C2CC.toInt())
+            })
+            row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            launcherList.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(7)
+            })
+        }
+    }
+
+    private fun updateCreateButton() {
+        val ready = selectedLauncher != null
+        createButton.isEnabled = ready
+        createButton.alpha = if (ready) 1f else 0.42f
+        if (::statusView.isInitialized && ready) {
+            statusView.text = "Status: launcher dipilih — " + selectedLauncher!!.label
+        }
+    }
+
+    private fun glassCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = roundedBackground(0x1FFFFFFF, 0x44FFFFFF, 22)
+        elevation = dp(2).toFloat()
+    }
+
+    private fun roundedBackground(fill: Int, stroke: Int, radius: Int) =
+        GradientDrawable().apply {
+            setColor(fill)
+            setStroke(dp(1), stroke)
+            cornerRadius = dp(radius).toFloat()
+        }
+
+    private fun sectionTitle(label: String) = TextView(this).apply {
         text = label
         textSize = 10f
+        letterSpacing = 0.09f
+        setTextColor(0xFFB9C8D2.toInt())
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun glassButton(label: String, action: () -> Unit): Button = Button(this).apply {
+        text = label
+        textSize = 11f
+        letterSpacing = 0.025f
         isAllCaps = false
+        setTextColor(Color.WHITE)
+        background = roundedBackground(0x4439BFB1, 0x997FE7DB.toInt(), 18)
+        stateListAnimator = null
         setOnClickListener { action() }
     }
 
-    private fun weightedParams() = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-        marginEnd = dp(4)
+    private fun textAction(label: String, action: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 10f
+        setTextColor(0xFF9BE2D8.toInt())
+        gravity = Gravity.CENTER
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        setOnClickListener { action() }
     }
 
-    private fun buttonParams() = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
-        marginEnd = dp(3)
+    private fun numberField(value: String, hint: String) = EditText(this).apply {
+        setText(value)
+        this.hint = hint
+        textSize = 13f
+        setTextColor(Color.WHITE)
+        setHintTextColor(0xFF8D9AA5.toInt())
+        inputType = InputType.TYPE_CLASS_NUMBER
+        setSingleLine(true)
+        setPadding(dp(8), 0, dp(8), 0)
+        background = roundedBackground(0x33000000, 0x44FFFFFF, 12)
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun fieldParams() = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+        marginEnd = dp(6)
+    }
+
+    private fun cardParams() = LinearLayout.LayoutParams(-1, -2).apply {
+        bottomMargin = dp(10)
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
 
     private fun setStatus(message: String) {
-        if (::statusView.isInitialized) statusView.text = "Status: $message"
+        if (::statusView.isInitialized) statusView.text = "Status: " + message
         appendDiagnostic(message)
     }
 
     private fun appendDiagnostic(message: String) {
-        val stamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
-            .format(java.util.Date())
+        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         diagnosticLog.append("[").append(stamp).append("] ").append(message).append('\n')
-        if (diagnosticLog.length > 24000) {
-            diagnosticLog.delete(0, diagnosticLog.length - 18000)
-        }
-        if (::logView.isInitialized) {
-            logView.text = diagnosticLog.toString()
-        }
+        if (diagnosticLog.length > 24000) diagnosticLog.delete(0, diagnosticLog.length - 18000)
+        if (::logView.isInitialized) logView.text = diagnosticLog.toString()
     }
 
     private fun copyDiagnosticLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val text = if (diagnosticLog.isEmpty()) "No diagnostic logs" else diagnosticLog.toString()
-        clipboard.setPrimaryClip(ClipData.newPlainText("Display Virtual diagnostics", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText(
+            "Display Virtual diagnostics",
+            if (diagnosticLog.isEmpty()) "No diagnostic logs" else diagnosticLog.toString()
+        ))
         Toast.makeText(this, "Log diagnostik disalin", Toast.LENGTH_SHORT).show()
-        appendDiagnostic("Diagnostic log copied to clipboard")
     }
 
     private fun clearDiagnosticLog() {
@@ -334,9 +448,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun startDisplayFlow() {
+        val launcher = selectedLauncher
+        if (launcher == null) {
+            setStatus("Pilih launcher sebelum membuat Virtual Display.")
+            return
+        }
         if (!DisplayAccessibilityService.isConnected()) {
             pendingStart = false
-            setStatus("Aktifkan layanan Accessibility Display Virtual terlebih dahulu.")
+            setStatus("Aktifkan Accessibility Display Virtual terlebih dahulu.")
             Toast.makeText(this, "Aktifkan Accessibility dahulu", Toast.LENGTH_LONG).show()
             return
         }
@@ -351,21 +470,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun showAccessibilityMirrorHost() {
         if (!DisplayAccessibilityService.showMirrorHost(accessibilityHostCallback)) {
             pendingStart = false
-            setStatus("Gagal membuka fullscreen Accessibility SurfaceView. Periksa izin Accessibility.")
+            setStatus("Gagal membuka fullscreen mirror. Periksa izin Accessibility.")
             return
         }
-        setStatus("Fullscreen Accessibility SurfaceView aktif; menunggu buffer...")
+        setStatus("Membuka mirror host; menunggu Surface...")
         if (mirrorHostSurface?.isValid == true && mirrorHostControl != null) createVirtualDisplay()
     }
 
     private fun connectShizuku() {
         if (!Shizuku.pingBinder()) {
-            pendingStart = false
             setStatus("Shizuku belum aktif. Jalankan Shizuku terlebih dahulu.")
             Toast.makeText(this, "Shizuku belum aktif", Toast.LENGTH_SHORT).show()
             return
         }
-        if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             setStatus("Meminta izin Shizuku...")
             Shizuku.requestPermission(REQUEST_CODE)
             return
@@ -374,21 +492,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun bindDisplayService() {
-        if (remote != null || binding) return
+        if (remote != null || binding) {
+            if (remote != null && pendingStart) showAccessibilityMirrorHost()
+            return
+        }
         try {
             binding = true
             Shizuku.bindUserService(serviceArgs, serviceConnection)
             setStatus("Menghubungkan Shizuku UserService...")
-        } catch (e: Throwable) {
+        } catch (error: Throwable) {
             binding = false
-            setStatus("Gagal bind UserService: ${e.message}")
+            pendingStart = false
+            setStatus("Gagal bind UserService: " + error.message)
         }
     }
 
     private fun readConfig(): IntArray {
         fun parse(field: EditText, fallback: Int): Int =
-            field.text.toString().toIntOrNull()?.coerceIn(120, 4096) ?: fallback
-        return intArrayOf(parse(widthInput, 720), parse(heightInput, 1551), parse(densityInput, 240))
+            field.text.toString().toIntOrNull()?.coerceIn(320, 4096) ?: fallback
+        return intArrayOf(parse(widthInput, 720), parse(heightInput, 1551),
+            (densityInput.text.toString().toIntOrNull() ?: 240).coerceIn(120, 640))
     }
 
     private fun createVirtualDisplay() {
@@ -396,91 +519,52 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus("UserService belum terhubung.")
             return
         }
-        if (mirrorAttached || mirrorAttachInProgress) {
-            appendDiagnostic("Mirror attach skipped: already attached or attaching")
+        val launcher = selectedLauncher ?: run {
+            setStatus("Launcher belum dipilih.")
             return
         }
+        if (mirrorAttached || mirrorAttachInProgress) return
         mirrorAttachInProgress = true
-        val previousDisplayId = displayId
         val surface = mirrorHostSurface
-        val hostControl = mirrorHostControl
-        if (surface == null || !surface.isValid || hostControl == null ||
+        val control = mirrorHostControl
+        if (surface == null || !surface.isValid || control == null ||
             mirrorHostWidth <= 0 || mirrorHostHeight <= 0) {
             mirrorAttachInProgress = false
-            setStatus("Fullscreen Accessibility SurfaceView belum siap.")
+            setStatus("Fullscreen mirror Surface belum siap.")
             return
         }
         try {
             val config = readConfig()
             displayId = service.createDisplay(
-                surface,
-                hostControl,
-                config[0],
-                config[1],
-                config[2],
-                mirrorHostWidth,
-                mirrorHostHeight
+                surface, control, config[0], config[1], config[2],
+                mirrorHostWidth, mirrorHostHeight, launcher.component
             )
-            setStatus(service.status)
             if (displayId >= 0) {
                 mirrorAttached = true
                 pendingStart = false
-                appendDiagnostic("Mirror pipeline attached; source overlay display ID=$displayId")
-                if (previousDisplayId < 0) {
-                    appendDiagnostic("Resolving secondary launcher; Infinity X is explicitly excluded")
-                    try {
-                        service.launchSecondaryHome()
-                        appendDiagnostic(service.status)
-                    } catch (launcherError: Throwable) {
-                        appendDiagnostic("Secondary launcher start failed: ${launcherError.message}")
-                    }
-                } else {
-                    appendDiagnostic("Mirror surface restored for existing display ID=$displayId")
-                }
-                setStatus("Display $displayId aktif; launcher alternatif diproses")
-                Toast.makeText(this, "Display $displayId berhasil dibuat dan dimirror", Toast.LENGTH_SHORT).show()
+                appendDiagnostic("Workspace created: displayId=" + displayId +
+                    " launcher=" + launcher.component)
+                setStatus("Workspace aktif pada display " + displayId +
+                    " menggunakan " + launcher.label)
+                Toast.makeText(this, "Virtual workspace berhasil dibuat", Toast.LENGTH_SHORT).show()
             } else {
                 mirrorAttached = false
                 setStatus(service.status)
             }
-        } catch (e: Throwable) {
+        } catch (error: Throwable) {
             mirrorAttached = false
-            setStatus("Create mirror gagal: ${e.message}")
+            setStatus("Create workspace gagal: " + error.message)
         } finally {
             mirrorAttachInProgress = false
-        }
-    }
-
-    private fun refreshQuickSettings() {
-        quickSettingsExecutor.execute {
-            try {
-                val state = remote?.quickSettingsState ?: return@execute
-                DisplayAccessibilityService.updateQuickSettings(state)
-            } catch (error: Throwable) {
-                runOnUiThread { appendDiagnostic("Quick Settings refresh failed: " + error.message) }
-            }
-        }
-    }
-
-    private fun launchSecondaryHome() {
-        try {
-            val service = remote ?: run {
-                setStatus("Hubungkan Shizuku dan buat display terlebih dahulu.")
-                return
-            }
-            service.launchSecondaryHome()
-            setStatus(service.status)
-        } catch (e: Throwable) {
-            setStatus("Gagal membuka Secondary Home: ${e.message}")
         }
     }
 
     private fun openAccessibilitySettings() {
         appendDiagnostic("Opening Android Accessibility settings")
         try {
-            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (e: Throwable) {
-            setStatus("Tidak bisa membuka Accessibility settings: ${e.message}")
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (error: Throwable) {
+            setStatus("Tidak bisa membuka Accessibility settings: " + error.message)
         }
     }
 
@@ -497,32 +581,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mirrorHostWidth = 0
             mirrorHostHeight = 0
             touchTransformReady = false
-            refreshStatus()
-        } catch (e: Throwable) {
-            setStatus("Stop gagal: ${e.message}")
+            setStatus("Virtual Display dihentikan.")
+        } catch (error: Throwable) {
+            setStatus("Stop gagal: " + error.message)
         }
     }
 
-    private fun refreshStatus() {
-        try {
-            val service = remote
-            if (service == null) {
-                setStatus("UserService belum terhubung. Shizuku: ${Shizuku.pingBinder()}")
-            } else {
-                displayId = service.displayId
-                setStatus(service.status + " | displayId=" + displayId)
-            }
-        } catch (e: Throwable) {
-            setStatus("Status gagal dibaca: ${e.message}")
-        }
-    }
-
-    // Keep the input map identical to the mirror's uniform scale + centered crop.
     private fun updateTouchTransform() {
         val config = readConfig()
         val hostW = mirrorHostWidth
         val hostH = mirrorHostHeight
-        if (hostW <= 0 || hostH <= 0 || config[0] <= 0 || config[1] <= 0) {
+        if (hostW <= 0 || hostH <= 0) {
             touchTransformReady = false
             return
         }
@@ -538,38 +607,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         touchTransformReady = true
     }
 
-    private fun forwardTouch(event: MotionEvent, sourceWidth: Int, sourceHeight: Int): Boolean {
-        val service = remote ?: return false
-        if (displayId < 0 || sourceWidth <= 0 || sourceHeight <= 0) return false
+    private fun forwardTouch(event: MotionEvent, sourceWidth: Int, sourceHeight: Int) {
+        val service = remote ?: return
+        if (displayId < 0 || sourceWidth <= 0 || sourceHeight <= 0) return
         if (!touchTransformReady) updateTouchTransform()
-        if (!touchTransformReady) return false
+        if (!touchTransformReady) return
         val transformed = MotionEvent.obtain(event)
-        return try {
+        try {
             transformed.transform(touchTransform)
             service.injectTouch(transformed)
-            true
-        } catch (e: Throwable) {
-            appendDiagnostic("Touch forwarding failed action=${event.actionMasked}: ${e.message}")
-            true
+        } catch (error: Throwable) {
+            appendDiagnostic("Touch forwarding failed: " + error.message)
         } finally {
             transformed.recycle()
         }
-    }
-
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        surfaceReady = true
-        appendDiagnostic("SurfaceView created; valid=" + holder.surface.isValid)
-    }
-
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        appendDiagnostic("SurfaceView changed: ${width}x${height}, valid=${holder.surface.isValid}")
-        // Active mirroring uses the dedicated fullscreen accessibility SurfaceView.
-    }
-
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        surfaceReady = false
-        appendDiagnostic("SurfaceView destroyed")
-        // The active mirror uses the dedicated fullscreen accessibility SurfaceView.
     }
 
     override fun onDestroy() {
@@ -583,8 +634,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             if (binding || remote != null) {
                 Shizuku.unbindUserService(serviceArgs, serviceConnection, true)
             }
-        } catch (_: Throwable) {
-        }
+        } catch (_: Throwable) {}
         remote = null
         super.onDestroy()
     }
