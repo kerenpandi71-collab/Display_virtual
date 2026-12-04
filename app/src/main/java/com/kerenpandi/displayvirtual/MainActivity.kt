@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         launcherHeader.addView(textAction("REFRESH") { discoverLaunchers() })
         launcherCard.addView(launcherHeader)
         launcherCard.addView(TextView(this).apply {
-            text = "Pilih launcher sebelum membuat display. Infinity X tidak ditampilkan."
+            text = "Hanya launcher dengan dukungan SECONDARY_HOME yang ditampilkan. Infinity-X dikecualikan."
             textSize = 11f
             setTextColor(0xFFB5C2CC.toInt())
             setPadding(0, 0, 0, dp(8))
@@ -254,45 +254,47 @@ class MainActivity : Activity() {
 
     private fun discoverLaunchers() {
         val found = LinkedHashMap<String, LauncherOption>()
-        fun query(category: String, secondary: Boolean) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
-            val results: List<ResolveInfo> = try {
-                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            } catch (error: Throwable) {
-                appendDiagnostic("Launcher query failed for " + category + ": " + error.message)
-                emptyList()
-            }
-            for (resolve in results) {
-                val info = resolve.activityInfo ?: continue
-                val pkg = info.packageName ?: continue
-                if (pkg.equals(packageName, true) || pkg.contains("infinity", true)) continue
-                val component = ComponentName(pkg, info.name).flattenToString()
-                val label = try { resolve.loadLabel(packageManager).toString() }
-                    catch (_: Throwable) { pkg }
-                val option = LauncherOption(label, pkg, component, secondary)
-                val existing = found[component]
-                if (existing == null || secondary) found[component] = option
-            }
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_SECONDARY_HOME)
+        val results: List<ResolveInfo> = try {
+            packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        } catch (error: Throwable) {
+            appendDiagnostic("SECONDARY_HOME query failed: " + error.message)
+            emptyList()
         }
-        query(Intent.CATEGORY_SECONDARY_HOME, true)
-        query(Intent.CATEGORY_HOME, false)
+
+        for (resolve in results) {
+            val info = resolve.activityInfo ?: continue
+            val pkg = info.packageName ?: continue
+            val label = try { resolve.loadLabel(packageManager).toString() }
+                catch (_: Throwable) { pkg }
+            // Infinity-X is intentionally excluded even when it reuses the
+            // standard Launcher3 package name.
+            if (pkg.equals(packageName, true) ||
+                pkg.contains("infinity", true) ||
+                label.contains("infinity", true)) continue
+
+            val component = ComponentName(pkg, info.name).flattenToString()
+            found[component] = LauncherOption(label, pkg, component, true)
+        }
 
         launchers.clear()
-        launchers.addAll(found.values.sortedWith(
-            compareByDescending<LauncherOption> { it.secondaryHome }
-                .thenBy { it.label.lowercase(Locale.ROOT) }
-        ))
-        selectedLauncher = launchers.firstOrNull { it.component == selectedLauncher?.component }
+        launchers.addAll(found.values.sortedBy { it.label.lowercase(Locale.ROOT) })
+        selectedLauncher = launchers.firstOrNull {
+            it.component == selectedLauncher?.component
+        }
         renderLauncherList()
-        appendDiagnostic("Launcher discovery complete: " + launchers.size + " candidate(s)")
+        appendDiagnostic("SECONDARY_HOME discovery complete: " + launchers.size + " launcher(s)")
         updateCreateButton()
+        if (launchers.isEmpty()) {
+            setStatus("Tidak ada SECONDARY_HOME selain Infinity-X. Pasang launcher yang mendukung secondary display.")
+        }
     }
 
     private fun renderLauncherList() {
         launcherList.removeAllViews()
         if (launchers.isEmpty()) {
             launcherList.addView(TextView(this).apply {
-                text = "Tidak ada launcher HOME yang tersedia. Pasang atau aktifkan launcher lain."
+                text = "Tidak ada launcher SECONDARY_HOME yang tersedia (selain Infinity-X). Pasang launcher yang mendukung secondary display."
                 textSize = 12f
                 setTextColor(0xFFFFC4A8.toInt())
                 setPadding(dp(4), dp(10), dp(4), dp(10))
