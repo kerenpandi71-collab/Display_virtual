@@ -419,6 +419,73 @@ public final class DisplayUserService extends IDisplayService.Stub {
         }
     }
 
+    private int readSettingInt(String namespace, String key, int fallback) {
+        try {
+            String value = runShell("settings get " + namespace + " " + key);
+            return Integer.parseInt(value.trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    @Override
+    public synchronized String getQuickSettingsState() {
+        int wifi = readSettingInt("global", "wifi_on", 0);
+        int bluetooth = readSettingInt("global", "bluetooth_on", 0);
+        int airplane = readSettingInt("global", "airplane_mode_on", 0);
+        int dnd = readSettingInt("global", "zen_mode", 0) == 0 ? 0 : 1;
+        int saver = readSettingInt("global", "low_power", 0);
+        int brightness = readSettingInt("system", "screen_brightness", 128);
+        return "wifi=" + wifi + ";bluetooth=" + bluetooth + ";airplane=" + airplane
+                + ";dnd=" + dnd + ";saver=" + saver + ";brightness=" + brightness;
+    }
+
+    @Override
+    public synchronized boolean setQuickSetting(String key, boolean enabled) {
+        try {
+            String command;
+            switch (key) {
+                case "wifi":
+                    command = "cmd wifi set-wifi-enabled " + (enabled ? "enabled" : "disabled");
+                    break;
+                case "bluetooth":
+                    command = "cmd bluetooth_manager " + (enabled ? "enable" : "disable");
+                    break;
+                case "airplane":
+                    command = "cmd connectivity airplane-mode " + (enabled ? "enable" : "disable");
+                    break;
+                case "dnd":
+                    command = "cmd notification set_dnd " + (enabled ? "priority" : "off");
+                    break;
+                case "saver":
+                    command = "cmd power set-mode " + (enabled ? "1" : "0");
+                    break;
+                default:
+                    status = "Unknown Quick Settings key: " + key;
+                    return false;
+            }
+            runShell(command);
+            status = "Quick Setting updated: " + key + "=" + enabled;
+            return true;
+        } catch (Throwable error) {
+            status = "Quick Setting failed (" + key + "): " + describe(error);
+            return false;
+        }
+    }
+
+    @Override
+    public synchronized boolean setBrightness(int value) {
+        int clamped = Math.max(1, Math.min(255, value));
+        try {
+            runShell("settings put system screen_brightness " + clamped);
+            status = "Brightness set to " + clamped;
+            return true;
+        } catch (Throwable error) {
+            status = "Brightness update failed: " + describe(error);
+            return false;
+        }
+    }
+
     @Override public synchronized int getDisplayId() { return displayId; }
 
     @Override
