@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         launcherHeader.addView(textAction("REFRESH") { discoverLaunchers() })
         launcherCard.addView(launcherHeader)
         launcherCard.addView(TextView(this).apply {
-            text = "Hanya launcher dengan dukungan SECONDARY_HOME yang ditampilkan. Infinity-X dikecualikan."
+            text = "Daftar berasal dari aktivitas yang cocok dengan MAIN + SECONDARY_HOME, termasuk Infinity-X jika didukung."
             textSize = 11f
             setTextColor(0xFFB5C2CC.toInt())
             setPadding(0, 0, 0, dp(8))
@@ -280,16 +280,10 @@ class MainActivity : Activity() {
             val activityName = info.name ?: continue
             val component = ComponentName(pkg, activityName).flattenToString()
 
-            // Verify the returned activity's own intent filter, not just its
-            // package or display label.
-            val hasSecondaryHome = resolve.filter?.hasCategory(
-                Intent.CATEGORY_SECONDARY_HOME
-            ) == true
-            if (!hasSecondaryHome) {
-                appendDiagnostic("Rejected (no SECONDARY_HOME filter): " + component)
-                continue
-            }
-
+            // queryIntentActivities() already matched the requested MAIN +
+            // SECONDARY_HOME intent. On some Android builds ResolveInfo.filter
+            // is null or incomplete even for valid matches, so do not reject
+            // resolver results by re-checking that optional field.
             val appLabel = try { info.applicationInfo.loadLabel(packageManager).toString() }
                 catch (_: Throwable) { pkg }
             val activityLabel = try { resolve.loadLabel(packageManager).toString() }
@@ -314,7 +308,7 @@ class MainActivity : Activity() {
             " eligible launcher(s) from " + results.size + " resolved activity(ies)")
         updateCreateButton()
         if (launchers.isEmpty()) {
-            setStatus("Tidak ditemukan launcher SECONDARY_HOME yang valid selain Infinity-X.")
+            setStatus("Tidak ditemukan aktivitas yang cocok dengan SECONDARY_HOME.")
         } else {
             setStatus(launchers.size.toString() +
                 " launcher SECONDARY_HOME valid ditemukan. Pilih satu untuk workspace.")
@@ -325,7 +319,7 @@ class MainActivity : Activity() {
         launcherList.removeAllViews()
         if (launchers.isEmpty()) {
             launcherList.addView(TextView(this).apply {
-                text = "Tidak ada launcher SECONDARY_HOME yang tersedia (selain Infinity-X). Pasang launcher yang mendukung secondary display."
+                text = "Android tidak mengembalikan launcher untuk SECONDARY_HOME. Periksa dukungan secondary display pada launcher."
                 textSize = 12f
                 setTextColor(0xFFFFC4A8.toInt())
                 setPadding(dp(4), dp(10), dp(4), dp(10))
@@ -367,8 +361,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
             })
             details.addView(TextView(this).apply {
-                text = if (option.secondaryHome) "SECONDARY HOME  •  " + option.packageName
-                    else "HOME FALLBACK  •  " + option.packageName
+                text = "SECONDARY HOME  •  " + option.packageName
                 textSize = 9f
                 setTextColor(0xFFB4C2CC.toInt())
             })
