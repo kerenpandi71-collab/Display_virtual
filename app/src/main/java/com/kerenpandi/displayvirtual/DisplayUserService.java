@@ -350,22 +350,11 @@ public final class DisplayUserService extends IDisplayService.Stub {
 
     @Override
     public synchronized void launchSecondaryHome() {
-        if (displayId < 0) {
-            status = "Create overlay display first";
-            return;
-        }
-        try {
-            // Do not pin a vendor launcher or AOSP Launcher3 component.
-            // Let PackageManager resolve the device's configured SECONDARY_HOME
-            // handler for this display, so Infinity X and other launchers are
-            // not silently forced by this app.
-            String command = "am start --display " + displayId
-                    + " -a android.intent.action.MAIN"
-                    + " -c android.intent.category.SECONDARY_HOME";
-            status = "Secondary Home auto-resolve: " + runShell(command);
-        } catch (Throwable e) {
-            status = "Secondary Home launch failed: " + describe(e);
-        }
+        // Deliberately disabled: never resolve or launch a vendor SECONDARY_HOME
+        // handler (including Infinity X). The display remains launcher-free.
+        status = displayId < 0
+                ? "Create overlay display first"
+                : "Secondary launcher disabled; vendor HOME launch blocked";
     }
 
     @Override
