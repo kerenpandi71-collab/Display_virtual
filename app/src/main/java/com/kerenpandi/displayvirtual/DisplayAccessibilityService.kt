@@ -69,8 +69,9 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
                 cornerRadius = dp(22).toFloat()
             }
             setOnClickListener {
+                // The host callback owns the complete STOP sequence.
+                // Do not hide it here as that would trigger a second detach.
                 hostCallback?.onStopRequested()
-                hideMirrorHost()
             }
         }
         val root = FrameLayout(this).apply {
