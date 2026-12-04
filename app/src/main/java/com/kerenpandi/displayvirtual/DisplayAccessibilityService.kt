@@ -322,7 +322,7 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
             gravity = Gravity.TOP or Gravity.END
             x = dp(14)
             y = dp(70)
-            title = "Display Virtual Quick Settings Panel"
+            this.title = "Display Virtual Quick Settings Panel"
         }
         try {
             manager.addView(panel, params)
