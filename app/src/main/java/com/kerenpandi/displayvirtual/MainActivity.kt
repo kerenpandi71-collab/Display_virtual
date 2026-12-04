@@ -597,18 +597,22 @@ class MainActivity : Activity() {
     private fun stopDisplay() {
         try {
             pendingStart = false
-            remote?.releaseDisplay()
-            // Keep the service's real display ID when cleanup is incomplete;
-            // this allows STOP to be retried instead of hiding a leaked display.
-            displayId = try { remote?.getDisplayId() ?: -1 } catch (_: Throwable) { -1 }
-            mirrorAttached = false
-            mirrorAttachInProgress = false
+            // Hide the host first. Its onSurfaceUnavailable callback detaches
+            // the mirror while the source display still exists.
             DisplayAccessibilityService.hideMirrorHost()
             mirrorHostSurface = null
             mirrorHostControl = null
             mirrorHostWidth = 0
             mirrorHostHeight = 0
             touchTransformReady = false
+            mirrorAttached = false
+            mirrorAttachInProgress = false
+
+            // Only after the host/mirror is detached do we restore the global
+            // overlay-display setting and let Android destroy the source display.
+            remote?.releaseDisplay()
+            // Keep the service's real display ID when cleanup is incomplete.
+            displayId = try { remote?.getDisplayId() ?: -1 } catch (_: Throwable) { -1 }
 
             val cleanupStatus = try { remote?.status.orEmpty() } catch (_: Throwable) { "" }
             if (displayId >= 0 || cleanupStatus.contains("STOP cleanup incomplete") ||
@@ -617,12 +621,6 @@ class MainActivity : Activity() {
             } else {
                 setStatus("Virtual Display dihentikan; konfigurasi simulated display dipulihkan.")
             }
-
-            // Bring Display Virtual back to the foreground after Android removes
-            // the secondary display, avoiding a return to the last app in that task.
-            startActivity(Intent(this, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            ))
         } catch (error: Throwable) {
             setStatus("Stop gagal: " + error.message)
         }
