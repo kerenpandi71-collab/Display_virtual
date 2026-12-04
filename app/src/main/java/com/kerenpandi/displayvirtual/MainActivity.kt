@@ -72,7 +72,7 @@ class MainActivity : Activity() {
             mirrorHostHeight = height
             updateTouchTransform()
             appendDiagnostic("Fullscreen mirror host ready: " + width + "x" + height)
-            if (remote != null && pendingStart) createVirtualDisplay()
+            if (remote != null && (pendingStart || displayId >= 0)) createVirtualDisplay()
         }
 
         override fun onSurfaceUnavailable() {
