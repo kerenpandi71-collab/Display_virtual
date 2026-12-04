@@ -198,7 +198,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actionRow.addView(actionButton("CONNECT") { connectShizuku() }, buttonParams())
         actionRow.addView(actionButton("CREATE") { startDisplayFlow() }, buttonParams())
-        actionRow.addView(actionButton("NO LAUNCHER") { setStatus("Launcher eksternal dinonaktifkan. Display siap digunakan tanpa Infinity X.") }, buttonParams())
+        actionRow.addView(actionButton("OPEN ALT HOME") { launchSecondaryHome() }, buttonParams())
         root.addView(actionRow)
 
         val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -427,11 +427,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 pendingStart = false
                 appendDiagnostic("Mirror pipeline attached; source overlay display ID=$displayId")
                 if (previousDisplayId < 0) {
-                    appendDiagnostic("Secondary launcher intentionally disabled; no vendor HOME app will be started")
+                    appendDiagnostic("Resolving secondary launcher; Infinity X is explicitly excluded")
+                    try {
+                        service.launchSecondaryHome()
+                        appendDiagnostic(service.status)
+                    } catch (launcherError: Throwable) {
+                        appendDiagnostic("Secondary launcher start failed: ${launcherError.message}")
+                    }
                 } else {
                     appendDiagnostic("Mirror surface restored for existing display ID=$displayId")
                 }
-                setStatus("Display $displayId aktif tanpa launcher vendor")
+                setStatus("Display $displayId aktif; launcher alternatif diproses")
                 Toast.makeText(this, "Display $displayId berhasil dibuat dan dimirror", Toast.LENGTH_SHORT).show()
             } else {
                 mirrorAttached = false
