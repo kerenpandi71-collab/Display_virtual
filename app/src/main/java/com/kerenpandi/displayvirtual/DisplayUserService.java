@@ -380,7 +380,13 @@ public final class DisplayUserService extends IDisplayService.Stub {
             // Remove only the launcher task hosted on our simulated display.
             // Never force-stop its package: Infinity-X may also be the phone's
             // primary launcher and must remain alive on display 0.
-            removeLauncherTask(stoppedDisplayId, activeLauncherComponent);
+            try {
+                removeLauncherTask(stoppedDisplayId, activeLauncherComponent);
+            } catch (Throwable taskError) {
+                // Task parsing/removal must never prevent restoring the system
+                // overlay setting and destroying the simulated display.
+                status = "Launcher task cleanup warning: " + describe(taskError);
+            }
 
             // A null original value means the global setting did not exist.
             // Writing an empty string is not an exact restore and can leave
