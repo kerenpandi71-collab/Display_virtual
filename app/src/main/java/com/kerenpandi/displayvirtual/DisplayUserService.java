@@ -350,11 +350,82 @@ public final class DisplayUserService extends IDisplayService.Stub {
 
     @Override
     public synchronized void launchSecondaryHome() {
-        // Deliberately disabled: never resolve or launch a vendor SECONDARY_HOME
-        // handler (including Infinity X). The display remains launcher-free.
-        status = displayId < 0
-                ? "Create overlay display first"
-                : "Secondary launcher disabled; vendor HOME launch blocked";
+        if (displayId < 0 || displayManager == null
+                || displayManager.getDisplay(displayId) == null) {
+            status = "Create overlay display first";
+            return;
+        }
+        try {
+            // Resolve installed secondary-home handlers, but never select Infinity X.
+            String secondary = runShell("cmd package query-activities --brief --user 0"
+                    + " -a android.intent.action.MAIN"
+                    + " -c android.intent.category.SECONDARY_HOME");
+            String home = runShell("cmd package query-activities --brief --user 0"
+                    + " -a android.intent.action.MAIN"
+                    + " -c android.intent.category.HOME");
+            java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
+            collectLauncherComponents(secondary, candidates);
+            collectLauncherComponents(home, candidates);
+
+            String selected = null;
+            int selectedScore = Integer.MAX_VALUE;
+            for (String component : candidates) {
+                String packageName = component.substring(0, component.indexOf('/'))
+                        .toLowerCase(java.util.Locale.ROOT);
+                if (packageName.contains("infinity")) continue;
+                int score = launcherPreferenceScore(packageName);
+                if (score < selectedScore) {
+                    selected = component;
+                    selectedScore = score;
+                }
+            }
+            if (selected == null) {
+                status = "No compatible launcher found (Infinity X excluded); install/enable another launcher";
+                return;
+            }
+
+            String result = runShell("am start --display " + displayId
+                    + " -n '" + selected.replace("'", "") + "'");
+            if (result.toLowerCase(java.util.Locale.ROOT).contains("error")
+                    || result.toLowerCase(java.util.Locale.ROOT).contains("exception")) {
+                status = "Launcher " + selected + " failed: " + result;
+            } else {
+                status = "Secondary launcher started: " + selected
+                        + " (Infinity X excluded) | " + result;
+            }
+        } catch (Throwable error) {
+            status = "Secondary launcher start failed: " + describe(error);
+        }
+    }
+
+    private static void collectLauncherComponents(String output,
+                                                   java.util.Set<String> destination) {
+        if (output == null) return;
+        for (String raw : output.split("\\r?\\n")) {
+            String line = raw.trim();
+            int brace = line.indexOf('{');
+            if (brace >= 0 && line.endsWith("}")) {
+                line = line.substring(brace + 1, line.length() - 1).trim();
+            }
+            if (line.contains(" ")) line = line.substring(line.lastIndexOf(' ') + 1);
+            if (line.startsWith("ComponentInfo{")) {
+                line = line.substring("ComponentInfo{".length());
+                if (line.endsWith("}")) line = line.substring(0, line.length() - 1);
+            }
+            if (line.contains("/") && !line.startsWith("No activities")) {
+                destination.add(line);
+            }
+        }
+    }
+
+    private static int launcherPreferenceScore(String packageName) {
+        if (packageName.equals("com.android.launcher3")
+                || packageName.endsWith(".launcher3")) return 0;
+        if (packageName.equals("org.lineageos.trebuchet")) return 1;
+        if (packageName.equals("com.google.android.apps.nexuslauncher")) return 2;
+        if (packageName.equals("com.teslacoilsw.launcher")) return 3;
+        if (packageName.equals("com.microsoft.launcher")) return 4;
+        return 10;
     }
 
     @Override
