@@ -11,5 +11,8 @@ interface IDisplayService {
     void releaseDisplay();
     int getDisplayId();
     String getStatus();
+    String getQuickSettingsState();
+    boolean setQuickSetting(String key, boolean enabled);
+    boolean setBrightness(int value);
     void injectTouch(in MotionEvent event);
 }
