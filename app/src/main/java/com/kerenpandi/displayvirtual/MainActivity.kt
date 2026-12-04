@@ -50,6 +50,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var touchTransformReady = false
     @Volatile private var mirrorAttachInProgress = false
     @Volatile private var mirrorAttached = false
+    private val watchdog = android.os.Handler(android.os.Looper.getMainLooper())
+    private var accessibilityReconnects = 0
 
     private val accessibilityHostCallback = object : DisplayAccessibilityService.HostCallback {
         override fun onSurfaceChanged(surface: Surface, control: SurfaceControl, width: Int, height: Int) {
@@ -123,6 +125,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         window.statusBarColor = Color.rgb(16, 20, 24)
         window.navigationBarColor = Color.rgb(16, 20, 24)
         Shizuku.addRequestPermissionResultListener(permissionListener)
+        DisplayAccessibilityService.reconnectListener = {
+            accessibilityReconnects++
+            appendDiagnostic("Accessibility reconnected by system (reconnect #$accessibilityReconnects)")
+            if (displayId >= 0 || pendingStart) {
+                appendDiagnostic("Watchdog: restoring mirror host after rebind")
+                showAccessibilityMirrorHost()
+            }
+        }
+        watchdog.postDelayed(::runWatchdog, WATCHDOG_INTERVAL_MS)
         buildUi()
     }
 
@@ -283,16 +294,45 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun copyDiagnosticLog() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val text = if (diagnosticLog.isEmpty()) "No diagnostic logs" else diagnosticLog.toString()
+        val lifecycle = DisplayAccessibilityService.lifecycleSnapshot()
+        val text = buildString {
+            if (diagnosticLog.isEmpty()) append("No diagnostic logs\n") else append(diagnosticLog)
+            if (lifecycle.isNotBlank()) {
+                append("\n--- Accessibility service lifecycle ---\n")
+                append(lifecycle)
+            }
+        }
         clipboard.setPrimaryClip(ClipData.newPlainText("Display Virtual diagnostics", text))
         Toast.makeText(this, "Log diagnostik disalin", Toast.LENGTH_SHORT).show()
-        appendDiagnostic("Diagnostic log copied to clipboard")
+        appendDiagnostic("Diagnostic log copied to clipboard (lifecycle included)")
     }
 
     private fun clearDiagnosticLog() {
         diagnosticLog.setLength(0)
         if (::logView.isInitialized) logView.text = "Log dihapus."
         Toast.makeText(this, "Log diagnostik dihapus", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun runWatchdog() {
+        try {
+            if (displayId >= 0 || pendingStart) {
+                val connected = DisplayAccessibilityService.isConnected()
+                val hostVisible = mirrorHostSurface?.isValid == true
+                if (!connected) {
+                    appendDiagnostic("Watchdog: accessibility service is NOT connected (display $displayId active)")
+                } else if (!hostVisible && !mirrorAttachInProgress) {
+                    appendDiagnostic("Watchdog: mirror host surface lost while display $displayId is active; re-showing host")
+                    showAccessibilityMirrorHost()
+                } else if (!mirrorAttached && !mirrorAttachInProgress && hostVisible) {
+                    appendDiagnostic("Watchdog: display $displayId active without attached mirror; reattaching")
+                    createVirtualDisplay()
+                }
+            }
+        } catch (e: Throwable) {
+            appendDiagnostic("Watchdog error: ${e.message}")
+        } finally {
+            watchdog.postDelayed(::runWatchdog, WATCHDOG_INTERVAL_MS)
+        }
     }
 
     private fun startDisplayFlow() {
@@ -520,6 +560,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
+        watchdog.removeCallbacksAndMessages(null)
+        DisplayAccessibilityService.reconnectListener = null
         try {
             pendingStart = false
             mirrorAttached = false
@@ -537,5 +579,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     companion object {
         private const val REQUEST_CODE = 7301
+        private const val WATCHDOG_INTERVAL_MS = 5_000L
     }
 }

@@ -97,9 +97,9 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 if ("null".equals(previousOverlaySpec)) previousOverlaySpec = null;
                 previousOverlayCaptured = true;
             }
-            int beforeMax = -1;
+            java.util.Set<Integer> beforeIds = new java.util.HashSet<>();
             for (Display d : displayManager.getDisplays()) {
-                beforeMax = Math.max(beforeMax, d.getDisplayId());
+                beforeIds.add(d.getDisplayId());
             }
             String spec = width + "x" + height + "/" + densityDpi;
             String requestedSpec = previousOverlaySpec == null || previousOverlaySpec.trim().isEmpty()
@@ -116,7 +116,10 @@ public final class DisplayUserService extends IDisplayService.Stub {
             for (int attempt = 0; attempt < 50; attempt++) {
                 Thread.sleep(120);
                 for (Display d : displayManager.getDisplays()) {
-                    if (d.getDisplayId() <= beforeMax || d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                    // Set difference instead of id > beforeMax: a recycled id
+                    // from a previously removed display would otherwise be skipped.
+                    if (beforeIds.contains(d.getDisplayId())
+                            || d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
                     int type = getDisplayType(d);
                     if (observed.length() > 0) observed.append(", ");
                     observed.append("id=").append(d.getDisplayId()).append("/type=").append(type);

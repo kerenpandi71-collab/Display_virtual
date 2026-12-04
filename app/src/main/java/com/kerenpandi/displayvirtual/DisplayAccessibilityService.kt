@@ -17,6 +17,35 @@ import android.widget.FrameLayout
 import android.widget.TextView
 
 class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callback {
+
+    companion object {
+        private const val TAG = "DisplayVirtualA11y"
+        const val PREFS = "display_virtual_accessibility"
+        const val KEY_ENABLED = "enabled"
+        const val KEY_CONNECTED_AT = "connected_at"
+        const val KEY_LAST_EVENT = "last_event"
+        const val KEY_LAST_EVENT_AT = "last_event_at"
+
+        @Volatile private var instance: DisplayAccessibilityService? = null
+
+        /** Invoked on the main thread whenever a fresh service instance reconnects. */
+        @Volatile var reconnectListener: (() -> Unit)? = null
+
+        private val lifecycleLog = java.util.ArrayDeque<String>()
+
+        fun isConnected(): Boolean = instance != null
+
+        fun showMirrorHost(callback: HostCallback): Boolean =
+            instance?.showMirrorHost(callback) ?: false
+
+        fun hideMirrorHost() {
+            instance?.hideMirrorHost()
+        }
+
+        fun lifecycleSnapshot(): String =
+            instance?.lifecycleSnapshot() ?: lifecycleLog.joinToString("\n")
+    }
+
     interface HostCallback {
         fun onSurfaceChanged(surface: Surface, control: SurfaceControl, width: Int, height: Int)
         fun onSurfaceUnavailable()
@@ -32,14 +61,42 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        val previous = instance
         instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        logLifecycle("connected (previous instance present=" + (previous != null) + ")")
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(KEY_ENABLED, true)
             .putLong(KEY_CONNECTED_AT, System.currentTimeMillis())
             .putString(KEY_LAST_EVENT, "Accessibility connected")
             .apply()
+        reconnectListener?.invoke()
     }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        logLifecycle("system unbind requested; host visible=" + (hostRoot != null))
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_LAST_EVENT, "Accessibility unbind (system)")
+            .apply()
+        return super.onUnbind(intent)
+    }
+
+    override fun onTimeout(code: Int) {
+        logLifecycle("system timeout code=$code; system is about to unbind the service")
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_LAST_EVENT, "Accessibility timeout code=$code")
+            .apply()
+        super.onTimeout(code)
+    }
+
+    private fun logLifecycle(message: String) {
+        android.util.Log.i(TAG, message)
+        lifecycleLog.addFirst("[" + java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+            .format(java.util.Date()) + "] " + message)
+        while (lifecycleLog.size > 50) lifecycleLog.removeLast()
+    }
+
+    fun lifecycleSnapshot(): String = lifecycleLog.joinToString("\n")
 
     fun showMirrorHost(callback: HostCallback): Boolean {
         hostCallback = callback
@@ -97,6 +154,7 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
             title = "Display Virtual Fullscreen Mirror"
         }
 
+        logLifecycle("showMirrorHost requested")
         return try {
             manager.addView(root, params)
             val stopParams = WindowManager.LayoutParams(
@@ -132,6 +190,7 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
     }
 
     fun hideMirrorHost() {
+        logLifecycle("hideMirrorHost (host visible=" + (hostRoot != null) + ")")
         hostSurface?.holder?.removeCallback(this)
         hostCallback?.onSurfaceUnavailable()
         hostSurface = null
@@ -167,6 +226,7 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        logLifecycle("SurfaceView destroyed (host window still visible=" + (hostRoot != null) + ")")
         hostCallback?.onSurfaceUnavailable()
     }
 
@@ -184,37 +244,20 @@ class DisplayAccessibilityService : AccessibilityService(), SurfaceHolder.Callba
     }
 
     override fun onInterrupt() {
+        logLifecycle("interrupted")
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putString(KEY_LAST_EVENT, "Accessibility interrupted")
             .apply()
     }
 
     override fun onDestroy() {
+        logLifecycle("service destroyed; host was visible=" + (hostRoot != null))
         hideMirrorHost()
         if (instance === this) instance = null
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(KEY_ENABLED, false)
-            .putString(KEY_LAST_EVENT, "Accessibility disconnected")
+            .putString(KEY_LAST_EVENT, "Accessibility disconnected (destroyed)")
             .apply()
         super.onDestroy()
-    }
-
-    companion object {
-        const val PREFS = "display_virtual_accessibility"
-        const val KEY_ENABLED = "enabled"
-        const val KEY_CONNECTED_AT = "connected_at"
-        const val KEY_LAST_EVENT = "last_event"
-        const val KEY_LAST_EVENT_AT = "last_event_at"
-
-        @Volatile private var instance: DisplayAccessibilityService? = null
-
-        fun isConnected(): Boolean = instance != null
-
-        fun showMirrorHost(callback: HostCallback): Boolean =
-            instance?.showMirrorHost(callback) ?: false
-
-        fun hideMirrorHost() {
-            instance?.hideMirrorHost()
-        }
     }
 }
