@@ -598,7 +598,9 @@ class MainActivity : Activity() {
         try {
             pendingStart = false
             remote?.releaseDisplay()
-            displayId = -1
+            // Keep the service's real display ID when cleanup is incomplete;
+            // this allows STOP to be retried instead of hiding a leaked display.
+            displayId = try { remote?.getDisplayId() ?: -1 } catch (_: Throwable) { -1 }
             mirrorAttached = false
             mirrorAttachInProgress = false
             DisplayAccessibilityService.hideMirrorHost()
@@ -607,7 +609,20 @@ class MainActivity : Activity() {
             mirrorHostWidth = 0
             mirrorHostHeight = 0
             touchTransformReady = false
-            setStatus("Virtual Display dihentikan.")
+
+            val cleanupStatus = try { remote?.status.orEmpty() } catch (_: Throwable) { "" }
+            if (displayId >= 0 || cleanupStatus.contains("STOP cleanup incomplete") ||
+                cleanupStatus.contains("STOP incomplete")) {
+                setStatus(cleanupStatus.ifBlank { "STOP belum tuntas; display masih aktif. Tekan STOP lagi." })
+            } else {
+                setStatus("Virtual Display dihentikan; konfigurasi simulated display dipulihkan.")
+            }
+
+            // Bring Display Virtual back to the foreground after Android removes
+            // the secondary display, avoiding a return to the last app in that task.
+            startActivity(Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            ))
         } catch (error: Throwable) {
             setStatus("Stop gagal: " + error.message)
         }
