@@ -1,4 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.SECONDARY_HOME" />
+        </intent>
+    </queries>
     <uses-feature android:name="android.software.activities_on_secondary_displays" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
