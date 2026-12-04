@@ -447,7 +447,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 removed += removeTaskBlock(taskBlock.toString(), targetDisplayId, packageName);
                 taskBlock.setLength(0);
             }
-            taskBlock.append(line).append('\\n');
+            taskBlock.append(line).append('\n');
         }
         removed += removeTaskBlock(taskBlock.toString(), targetDisplayId, packageName);
         status = "Launcher task cleanup: removed=" + removed + " displayId=" + targetDisplayId;
