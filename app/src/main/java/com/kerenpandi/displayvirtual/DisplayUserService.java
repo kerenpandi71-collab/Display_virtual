@@ -370,19 +370,49 @@ public final class DisplayUserService extends IDisplayService.Stub {
 
     @Override
     public synchronized void releaseDisplay() {
+        final int stoppedDisplayId = displayId;
         releaseMirror();
+
+        // Removing the overlay spec is what destroys Android's system-created
+        // simulated display. Merely detaching the mirror leaves its floating
+        // window alive, so restore the exact pre-session value and wait for
+        // DisplayManager to report that the owned display has disappeared.
         try {
             String restore = previousOverlaySpec == null ? "" : previousOverlaySpec;
-            runShell("settings put global overlay_display_devices '" + restore + "'");
+            String commandResult = runShell("settings put global overlay_display_devices '"
+                    + restore.replace("'", "'\\''") + "'");
+            String actual = runShell("settings get global overlay_display_devices");
+            if ("null".equals(actual)) actual = "";
+            if (!restore.equals(actual)) {
+                throw new IllegalStateException("overlay setting restore mismatch; expected="
+                        + restore + ", actual=" + actual + ", command=" + commandResult);
+            }
+
+            boolean removed = stoppedDisplayId < 0;
+            if (stoppedDisplayId >= 0 && displayManager != null) {
+                for (int attempt = 0; attempt < 40; attempt++) {
+                    Display remaining = displayManager.getDisplay(stoppedDisplayId);
+                    if (remaining == null) {
+                        removed = true;
+                        break;
+                    }
+                    Thread.sleep(100);
+                }
+            }
+
+            displayId = -1;
+            width = height = density = 0;
+            previousOverlaySpec = null;
+            previousOverlayCaptured = false;
+            status = removed
+                    ? "Mirror detached; overlay display ID " + stoppedDisplayId + " removed"
+                    : "Overlay setting restored, but display ID " + stoppedDisplayId
+                        + " is still registered; check system overlay display state";
         } catch (Throwable e) {
-            status = "Mirror detached; overlay setting restore failed: " + e;
-            return;
+            // Keep the session identity so STOP can be retried instead of
+            // falsely reporting success while the floating display remains.
+            status = "STOP cleanup incomplete for display " + stoppedDisplayId + ": " + describe(e);
         }
-        displayId = -1;
-        width = height = density = 0;
-        previousOverlaySpec = null;
-        previousOverlayCaptured = false;
-        status = "Mirror and overlay display stopped";
     }
 
     @Override public synchronized int getDisplayId() { return displayId; }
