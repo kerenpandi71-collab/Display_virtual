@@ -28,6 +28,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
     private int displayId = -1;
     private String previousOverlaySpec;
     private boolean previousOverlayCaptured;
+    private String activeLauncherComponent;
     private SurfaceControl mirrorLayer;
     private Object recordingCallback;
     private Object displayManagerService;
@@ -136,6 +137,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
             this.density = densityDpi;
             attachMirror(hostSurface, hostControl, hostWidth, hostHeight);
             status = "Overlay source ID " + displayId + " mirrored to SurfaceView";
+            activeLauncherComponent = launcherComponent;
             launchSelectedLauncher(launcherComponent);
             return displayId;
         } catch (Throwable e) {
@@ -374,26 +376,34 @@ public final class DisplayUserService extends IDisplayService.Stub {
         final int stoppedDisplayId = displayId;
         releaseMirror();
 
-        // Removing the overlay spec is what destroys Android's system-created
-        // simulated display. Merely detaching the mirror leaves its floating
-        // window alive, so restore the exact pre-session value and wait for
-        // DisplayManager to report that the owned display has disappeared.
         try {
-            String restore = previousOverlaySpec == null ? "" : previousOverlaySpec;
-            String commandResult = runShell("settings put global overlay_display_devices '"
-                    + restore.replace("'", "'\\''") + "'");
-            String actual = runShell("settings get global overlay_display_devices");
-            if ("null".equals(actual)) actual = "";
-            if (!restore.equals(actual)) {
-                throw new IllegalStateException("overlay setting restore mismatch; expected="
-                        + restore + ", actual=" + actual + ", command=" + commandResult);
+            // Remove only the launcher task hosted on our simulated display.
+            // Never force-stop its package: Infinity-X may also be the phone's
+            // primary launcher and must remain alive on display 0.
+            removeLauncherTask(stoppedDisplayId, activeLauncherComponent);
+
+            // A null original value means the global setting did not exist.
+            // Writing an empty string is not an exact restore and can leave
+            // Developer Options' simulated display state behind.
+            if (previousOverlayCaptured) {
+                if (previousOverlaySpec == null) {
+                    runShell("settings delete global overlay_display_devices");
+                } else {
+                    runShell("settings put global overlay_display_devices '"
+                            + previousOverlaySpec.replace("'", "'\\''") + "'");
+                }
+                String actual = runShell("settings get global overlay_display_devices");
+                String expected = previousOverlaySpec == null ? "null" : previousOverlaySpec;
+                if (!expected.equals(actual)) {
+                    throw new IllegalStateException("overlay setting restore mismatch; expected="
+                            + expected + ", actual=" + actual);
+                }
             }
 
             boolean removed = stoppedDisplayId < 0;
             if (stoppedDisplayId >= 0 && displayManager != null) {
-                for (int attempt = 0; attempt < 40; attempt++) {
-                    Display remaining = displayManager.getDisplay(stoppedDisplayId);
-                    if (remaining == null) {
+                for (int attempt = 0; attempt < 60; attempt++) {
+                    if (displayManager.getDisplay(stoppedDisplayId) == null) {
                         removed = true;
                         break;
                     }
@@ -406,18 +416,49 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 width = height = density = 0;
                 previousOverlaySpec = null;
                 previousOverlayCaptured = false;
-                status = "Mirror detached; overlay display ID " + stoppedDisplayId + " removed";
+                activeLauncherComponent = null;
+                status = "STOP complete; launcher task removed and overlay display "
+                        + stoppedDisplayId + " released";
             } else {
-                // Keep the display ID and captured setting so STOP can be
-                // retried and diagnostics can identify the leaked display.
-                status = "Overlay setting restored, but display ID " + stoppedDisplayId
-                        + " is still registered; STOP can be retried";
+                status = "STOP incomplete: overlay display ID " + stoppedDisplayId
+                        + " still registered after settings restore; retry STOP";
             }
         } catch (Throwable e) {
-            // Keep the session identity so STOP can be retried instead of
-            // falsely reporting success while the floating display remains.
             status = "STOP cleanup incomplete for display " + stoppedDisplayId + ": " + describe(e);
         }
+    }
+
+    private void removeLauncherTask(int targetDisplayId, String component) throws Exception {
+        if (targetDisplayId < 0 || component == null || component.trim().isEmpty()) return;
+        String packageName = component.contains("/")
+                ? component.substring(0, component.indexOf('/')) : component;
+        String dump = runShell("dumpsys activity activities");
+        String[] lines = dump.split("\\r?\\n");
+        StringBuilder taskBlock = new StringBuilder();
+        int removed = 0;
+        for (String line : lines) {
+            if (line.trim().startsWith("* Task{") || line.trim().startsWith("Task{")) {
+                removed += removeTaskBlock(taskBlock.toString(), targetDisplayId, packageName);
+                taskBlock.setLength(0);
+            }
+            taskBlock.append(line).append('\\n');
+        }
+        removed += removeTaskBlock(taskBlock.toString(), targetDisplayId, packageName);
+        status = "Launcher task cleanup: removed=" + removed + " displayId=" + targetDisplayId;
+    }
+
+    private int removeTaskBlock(String block, int targetDisplayId, String packageName)
+            throws Exception {
+        if (block.isEmpty()) return 0;
+        if (!block.contains("mDisplayId=" + targetDisplayId)
+                && !block.contains("displayId=" + targetDisplayId)) return 0;
+        if (!block.contains(packageName)) return 0;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("Task\\{[^}]*?#(\\d+)").matcher(block);
+        if (!matcher.find()) return 0;
+        String taskId = matcher.group(1);
+        runShell("am task remove " + taskId);
+        return 1;
     }
 
     @Override public synchronized int getDisplayId() { return displayId; }
