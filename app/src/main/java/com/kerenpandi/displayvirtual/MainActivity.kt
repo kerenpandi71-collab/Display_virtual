@@ -294,21 +294,9 @@ class MainActivity : Activity() {
                 catch (_: Throwable) { pkg }
             val activityLabel = try { resolve.loadLabel(packageManager).toString() }
                 catch (_: Throwable) { appLabel }
-            val combinedLabel = (appLabel + " " + activityLabel).lowercase(Locale.ROOT)
-            val packageLower = pkg.lowercase(Locale.ROOT)
 
-            // The device's Infinity-X build reuses the AOSP Launcher3 package ID.
-            // Exclude it by the resolved application/activity branding as well.
-            val isInfinityX = combinedLabel.contains("infinity-x") ||
-                combinedLabel.contains("infinity x") ||
-                combinedLabel.contains("infinity") ||
-                packageLower.contains("infinity")
-            if (pkg.equals(packageName, true) || isInfinityX) {
-                appendDiagnostic("Rejected launcher: " + component +
-                    " | appLabel=" + appLabel + " | activityLabel=" + activityLabel)
-                continue
-            }
-
+            // Do not exclude Infinity-X or any launcher by branding/package name.
+            // Eligibility is determined only by the actual SECONDARY_HOME filter.
             val displayLabel = if (activityLabel.isNotBlank() &&
                 !activityLabel.equals(appLabel, true)) activityLabel else appLabel
             found[component] = LauncherOption(displayLabel, pkg, component, true)
