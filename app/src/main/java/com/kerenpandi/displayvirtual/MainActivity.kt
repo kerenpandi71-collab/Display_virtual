@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
 
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var preview: SurfaceView
@@ -36,6 +37,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var densityInput: EditText
     private lateinit var logView: TextView
     private val diagnosticLog = StringBuilder()
+    private val quickSettingsExecutor = Executors.newSingleThreadExecutor()
 
     private var surfaceReady = false
     private var pendingStart = false
@@ -79,6 +81,42 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
         override fun onStopRequested() {
             stopDisplay()
+        }
+
+        override fun onQuickSettingsRequested() {
+            refreshQuickSettings()
+        }
+
+        override fun onQuickSettingChanged(key: String, enabled: Boolean) {
+            quickSettingsExecutor.execute {
+                try {
+                    val service = remote ?: return@execute
+                    val success = service.setQuickSetting(key, enabled)
+                    val state = service.quickSettingsState
+                    runOnUiThread {
+                        DisplayAccessibilityService.updateQuickSettings(state)
+                        appendDiagnostic("Quick Setting $key=$enabled success=$success")
+                    }
+                } catch (error: Throwable) {
+                    runOnUiThread { appendDiagnostic("Quick Setting $key failed: " + error.message) }
+                }
+            }
+        }
+
+        override fun onBrightnessChanged(value: Int) {
+            quickSettingsExecutor.execute {
+                try {
+                    val service = remote ?: return@execute
+                    val success = service.setBrightness(value)
+                    val state = service.quickSettingsState
+                    runOnUiThread {
+                        DisplayAccessibilityService.updateQuickSettings(state)
+                        appendDiagnostic("Brightness=$value success=$success")
+                    }
+                } catch (error: Throwable) {
+                    runOnUiThread { appendDiagnostic("Brightness update failed: " + error.message) }
+                }
+            }
         }
     }
 
@@ -405,6 +443,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setStatus("Create mirror gagal: ${e.message}")
         } finally {
             mirrorAttachInProgress = false
+        }
+    }
+
+    private fun refreshQuickSettings() {
+        quickSettingsExecutor.execute {
+            try {
+                val state = remote?.quickSettingsState ?: return@execute
+                DisplayAccessibilityService.updateQuickSettings(state)
+            } catch (error: Throwable) {
+                runOnUiThread { appendDiagnostic("Quick Settings refresh failed: " + error.message) }
+            }
         }
     }
 
