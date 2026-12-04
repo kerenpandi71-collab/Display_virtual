@@ -374,23 +374,11 @@ public final class DisplayUserService extends IDisplayService.Stub {
     @Override
     public synchronized void releaseDisplay() {
         final int stoppedDisplayId = displayId;
+        // Detach the mirror first. Do not manually remove ActivityManager tasks:
+        // Android owns their lifecycle when the simulated display disappears.
         releaseMirror();
 
         try {
-            // Remove only the launcher task hosted on our simulated display.
-            // Never force-stop its package: Infinity-X may also be the phone's
-            // primary launcher and must remain alive on display 0.
-            try {
-                removeLauncherTask(stoppedDisplayId, activeLauncherComponent);
-            } catch (Throwable taskError) {
-                // Task parsing/removal must never prevent restoring the system
-                // overlay setting and destroying the simulated display.
-                status = "Launcher task cleanup warning: " + describe(taskError);
-            }
-
-            // A null original value means the global setting did not exist.
-            // Writing an empty string is not an exact restore and can leave
-            // Developer Options' simulated display state behind.
             if (previousOverlayCaptured) {
                 if (previousOverlaySpec == null) {
                     runShell("settings delete global overlay_display_devices");
@@ -423,8 +411,7 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 previousOverlaySpec = null;
                 previousOverlayCaptured = false;
                 activeLauncherComponent = null;
-                status = "STOP complete; launcher task removed and overlay display "
-                        + stoppedDisplayId + " released";
+                status = "STOP complete; overlay display " + stoppedDisplayId + " released";
             } else {
                 status = "STOP incomplete: overlay display ID " + stoppedDisplayId
                         + " still registered after settings restore; retry STOP";
@@ -432,39 +419,6 @@ public final class DisplayUserService extends IDisplayService.Stub {
         } catch (Throwable e) {
             status = "STOP cleanup incomplete for display " + stoppedDisplayId + ": " + describe(e);
         }
-    }
-
-    private void removeLauncherTask(int targetDisplayId, String component) throws Exception {
-        if (targetDisplayId < 0 || component == null || component.trim().isEmpty()) return;
-        String packageName = component.contains("/")
-                ? component.substring(0, component.indexOf('/')) : component;
-        String dump = runShell("dumpsys activity activities");
-        String[] lines = dump.split("\\r?\\n");
-        StringBuilder taskBlock = new StringBuilder();
-        int removed = 0;
-        for (String line : lines) {
-            if (line.trim().startsWith("* Task{") || line.trim().startsWith("Task{")) {
-                removed += removeTaskBlock(taskBlock.toString(), targetDisplayId, packageName);
-                taskBlock.setLength(0);
-            }
-            taskBlock.append(line).append('\n');
-        }
-        removed += removeTaskBlock(taskBlock.toString(), targetDisplayId, packageName);
-        status = "Launcher task cleanup: removed=" + removed + " displayId=" + targetDisplayId;
-    }
-
-    private int removeTaskBlock(String block, int targetDisplayId, String packageName)
-            throws Exception {
-        if (block.isEmpty()) return 0;
-        if (!block.contains("mDisplayId=" + targetDisplayId)
-                && !block.contains("displayId=" + targetDisplayId)) return 0;
-        if (!block.contains(packageName)) return 0;
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("Task\\{[^}]*?#(\\d+)").matcher(block);
-        if (!matcher.find()) return 0;
-        String taskId = matcher.group(1);
-        runShell("am task remove " + taskId);
-        return 1;
     }
 
     @Override public synchronized int getDisplayId() { return displayId; }
