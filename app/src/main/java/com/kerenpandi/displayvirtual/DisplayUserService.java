@@ -400,14 +400,18 @@ public final class DisplayUserService extends IDisplayService.Stub {
                 }
             }
 
-            displayId = -1;
-            width = height = density = 0;
-            previousOverlaySpec = null;
-            previousOverlayCaptured = false;
-            status = removed
-                    ? "Mirror detached; overlay display ID " + stoppedDisplayId + " removed"
-                    : "Overlay setting restored, but display ID " + stoppedDisplayId
-                        + " is still registered; check system overlay display state";
+            if (removed) {
+                displayId = -1;
+                width = height = density = 0;
+                previousOverlaySpec = null;
+                previousOverlayCaptured = false;
+                status = "Mirror detached; overlay display ID " + stoppedDisplayId + " removed";
+            } else {
+                // Keep the display ID and captured setting so STOP can be
+                // retried and diagnostics can identify the leaked display.
+                status = "Overlay setting restored, but display ID " + stoppedDisplayId
+                        + " is still registered; STOP can be retried";
+            }
         } catch (Throwable e) {
             // Keep the session identity so STOP can be retried instead of
             // falsely reporting success while the floating display remains.
